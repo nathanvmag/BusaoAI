@@ -30,9 +30,10 @@ import urllib.error
 import urllib.request
 
 from collections import OrderedDict
+from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import agente_passageiro
@@ -218,3 +219,33 @@ def conversar(pergunta: PerguntaWeb):
     r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
     # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
     return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao}
+
+
+PAGINA_CHAT = Path(__file__).with_name("chat.html")
+_LOCAIS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _acesso_local(request: Request) -> bool:
+    """Só quem está nesta máquina. Pelo ngrok o pedido também chega de 127.0.0.1, mas com X-Forwarded-For."""
+    encaminhado = any(h in request.headers for h in ("x-forwarded-for", "x-forwarded-host", "forwarded"))
+    return not encaminhado and (request.client.host if request.client else "") in _LOCAIS
+
+
+@router.get("/chat", response_class=HTMLResponse, include_in_schema=False)
+def pagina_chat(request: Request):
+    """Tela de desenvolvimento: as conversas do WhatsApp como o passageiro vê, e um simulador."""
+    if not _acesso_local(request):
+        raise HTTPException(404)
+    return PAGINA_CHAT.read_text(encoding="utf-8")
+
+
+@router.get("/v1/agente/conversas", include_in_schema=False)
+def listar_conversas(request: Request):
+    if not _acesso_local(request):
+        raise HTTPException(404)
+    saida = []
+    for c in agente_passageiro.conversas():
+        canal, _, quem = c["id"].partition(":")
+        rotulo = f"WhatsApp {_mascara(quem)}" if canal == "wa" else f"Simulador {quem[-4:]}"
+        saida.append({"id": c["id"], "canal": canal, "rotulo": rotulo, "mensagens": c["mensagens"]})
+    return {"conversas": saida}
