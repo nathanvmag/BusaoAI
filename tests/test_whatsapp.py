@@ -148,3 +148,130 @@ def test_botao_de_localizacao_recusado_vira_texto(monkeypatch):
 def test_conversa_web_sem_chave_avisa_que_esta_desligado(cliente):
     r = cliente.post("/v1/agente/conversa", json={"sessao": "abcd", "mensagem": "oi"})
     assert r.status_code == 503
+
+
+DE_FORA = {"X-Forwarded-For": "1.2.3.4"}       # atrás do nginx, todo pedido chega assim
+
+
+@pytest.fixture
+def com_conversas(monkeypatch):
+    conversas = [
+        {"id": "wa:5521999997593", "mensagens": [{"de": "pessoa", "texto": "[localização -22.9,-43.2]", "em": 3.0}]},
+        {"id": "web:aaaa1111", "mensagens": [{"de": "pessoa", "texto": "oi", "em": 2.0}]},
+        {"id": "web:bbbb2222", "mensagens": [{"de": "pessoa", "texto": "segredo de outra pessoa", "em": 1.0}]},
+    ]
+    monkeypatch.setattr(whatsapp.agente_passageiro, "conversas", lambda: conversas)
+    monkeypatch.delenv("CHAT_MOSTRAR_WHATSAPP", raising=False)
+
+
+def test_tela_de_conversa_e_publica(cliente):
+    assert cliente.get("/chat").status_code == 200
+    assert cliente.get("/chat", headers=DE_FORA).status_code == 200
+
+
+def test_na_propria_maquina_aparecem_todas_as_conversas(cliente, com_conversas):
+    ids = [c["id"] for c in cliente.get("/v1/agente/conversas").json()["conversas"]]
+    assert ids == ["wa:5521999997593", "web:aaaa1111", "web:bbbb2222"]
+
+
+def test_de_fora_sem_dizer_qual_conversa_nao_vem_nenhuma(cliente, com_conversas):
+    assert cliente.get("/v1/agente/conversas", headers=DE_FORA).json() == {"conversas": []}
+
+
+def test_de_fora_so_vem_a_propria_conversa_do_simulador(cliente, com_conversas):
+    corpo = cliente.get("/v1/agente/conversas", params={"id": "web:aaaa1111"}, headers=DE_FORA).json()
+    assert [c["id"] for c in corpo["conversas"]] == ["web:aaaa1111"]
+    assert "segredo" not in json.dumps(corpo) and "localização" not in json.dumps(corpo, ensure_ascii=False)
+
+
+def test_de_fora_nao_da_para_pedir_uma_conversa_do_whatsapp(cliente, com_conversas):
+    corpo = cliente.get("/v1/agente/conversas", params={"id": "wa:5521999997593"}, headers=DE_FORA).json()
+    assert corpo == {"conversas": []}
+
+
+def test_servidor_pode_liberar_tudo_de_proposito(cliente, com_conversas, monkeypatch):
+    monkeypatch.setenv("CHAT_MOSTRAR_WHATSAPP", "1")
+    ids = [c["id"] for c in cliente.get("/v1/agente/conversas", headers=DE_FORA).json()["conversas"]]
+    assert len(ids) == 3
+    # Mesmo liberado, o telefone sai mascarado.
+    assert "5521999997593" not in cliente.get("/v1/agente/conversas", headers=DE_FORA).text
+
+
+def test_conversa_pela_web_tem_teto_por_hora(cliente, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-mentira")
+    monkeypatch.setenv("AGENTE_WEB_RESPOSTAS_POR_HORA", "2")
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder", lambda cid, msg: whatsapp.agente_passageiro.Resposta("ok"))
+    whatsapp._respostas_web.clear()
+    pedido = {"sessao": "abcd1234", "mensagem": "oi"}
+    assert [cliente.post("/v1/agente/conversa", json=pedido).status_code for _ in range(3)] == [200, 200, 429]
+    whatsapp._respostas_web.clear()
+
+
+def test_tela_de_conversa_mostra_o_horario_simulado_do_replay(cliente):
+    pagina = cliente.get("/chat", headers=DE_FORA).text
+    assert 'id="replay"' in pagina and "/v1/saude" in pagina and "horário simulado" in pagina
+    assert "Só nesta máquina" not in pagina
+
+
+EVENTO_AUDIO = json.loads(json.dumps(EVENTO_TEXTO))
+EVENTO_AUDIO["entry"][0]["changes"][0]["value"]["messages"][0] = {
+    "from": "5521999990000", "id": "wamid.audio", "type": "audio",
+    "audio": {"id": "midia-123", "mime_type": "audio/ogg; codecs=opus", "voice": True},
+}
+
+
+def test_audio_que_chega_vai_para_a_transcricao(cliente, monkeypatch):
+    audios = []
+    monkeypatch.setattr(whatsapp, "responder_audio", lambda para, midia: audios.append((para, midia)))
+    cliente.post(ROTA, json=EVENTO_AUDIO)
+    assert audios == [("5521999990000", "midia-123")]
+
+
+def test_audio_transcrito_segue_como_mensagem_marcada(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    seguiu = []
+    monkeypatch.setattr(whatsapp, "baixar_midia", lambda midia: b"ogg")
+    monkeypatch.setattr(whatsapp.voz, "transcrever", lambda audio: "quando passa o 371 no Maracanã")
+    monkeypatch.setattr(whatsapp, "responder_e_enviar", lambda para, texto: seguiu.append(texto))
+    whatsapp.responder_audio("55", "midia-123")
+    assert seguiu == ["[áudio] quando passa o 371 no Maracanã"]
+
+
+def test_audio_que_nao_transcreve_pede_de_novo(envios, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    monkeypatch.setattr(whatsapp, "baixar_midia", lambda midia: b"ogg")
+
+    def falha(audio):
+        raise whatsapp.voz.ErroDeVoz("ruído")
+    monkeypatch.setattr(whatsapp.voz, "transcrever", falha)
+    whatsapp.responder_audio("55", "midia-123")
+    assert len(envios) == 1 and "áudio" in envios[0][1]
+
+
+def test_resposta_com_audio_manda_a_nota_de_voz_antes_do_texto(cliente, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    ordem = []
+    monkeypatch.setattr(whatsapp, "enviar_audio", lambda para, ogg: ordem.append(("audio", ogg)))
+    monkeypatch.setattr(whatsapp, "enviar_texto", lambda para, texto: ordem.append(("texto", texto)))
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder",
+                        lambda conversa, texto: whatsapp.agente_passageiro.Resposta("*371* às 11:20", fala="onze e vinte",
+                                                                                   audio=b"OggS"))
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert ordem == [("audio", b"OggS"), ("texto", "*371* às 11:20")]
+
+
+def test_nota_de_voz_recusada_vai_como_arquivo_de_audio(monkeypatch):
+    monkeypatch.setenv("WHATSAPP_TOKEN", "t")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "1")
+    monkeypatch.setattr(whatsapp, "_subir_midia", lambda conteudo, tipo, nome: "midia-9")
+    tentativas = []
+    monkeypatch.setattr(whatsapp, "_enviar", lambda para, c: tentativas.append(c["audio"]) or "voice" not in c["audio"])
+    assert whatsapp.enviar_audio("55", b"OggS") is True
+    assert tentativas == [{"id": "midia-9", "voice": True}, {"id": "midia-9"}]
+
+
+def test_audio_do_agente_toca_pelo_id(cliente, monkeypatch):
+    monkeypatch.setitem(whatsapp.agente_passageiro._audios, "abc", b"OggS")
+    r = cliente.get("/v1/agente/audios/abc", headers=DE_FORA)
+    assert r.status_code == 200 and r.content == b"OggS" and r.headers["content-type"] == "audio/ogg"
+    assert cliente.get("/v1/agente/audios/outro").status_code == 404

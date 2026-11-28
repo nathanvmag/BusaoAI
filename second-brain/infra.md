@@ -1,5 +1,15 @@
 # Infra e stack
 
+> **Como ficou de verdade (28/11, 14h30).** O servidor já tinha um nginx servindo outros sites e não tinha Docker. Para não arriscar o que roda ali, o serviço foi publicado como unidade do systemd atrás desse nginx, com certificado do certbot. O Docker continua valendo para rodar na máquina de quem desenvolve.
+>
+> - Endereço: <https://busaoai.digitalnvm.com>. O DNS fica no Cloudflare, com o proxy desligado.
+> - Código em `/opt/busaoai/app`, ambiente Python em `/opt/busaoai/venv`.
+> - Variáveis em `/etc/busaoai.env`, legível só pelo root.
+> - Triagens e decisões em `/var/lib/busaoai/busao.sqlite`.
+> - Serviço `busaoai` do systemd, escutando só em `127.0.0.1:8100`, com usuário próprio criado pelo systemd.
+> - Publicação: push na branch `production` roda os testes no GitHub Actions e chama `/opt/busaoai/atualizar.sh` por SSH. A chave de deploy só consegue rodar esse script.
+> - O arquivo do site em `/etc/nginx/sites-available/` foi alterado pelo certbot, que acrescentou o bloco HTTPS. O `deploy/nginx.conf` do repositório é a versão antes disso.
+
 Um serviço Python só, empacotado em Docker. Nada de segunda linguagem.
 
 ## A stack

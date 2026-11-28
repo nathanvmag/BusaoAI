@@ -5,6 +5,7 @@ instante da previsão em UTC, e só enxerga o GPS que existia antes dele.
 """
 import csv
 import io
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -24,13 +25,22 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import config, whatsapp
+from . import config, servidor_mcp, whatsapp
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
 
 LOTE_MAX_BYTES = 8 * 1024 * 1024
 
+
+@asynccontextmanager
+async def _ciclo_de_vida(_app):
+    # O servidor MCP em /mcp precisa do gerente rodando enquanto o app estiver no ar.
+    async with servidor_mcp.http.rodando():
+        yield
+
+
 app = FastAPI(
+    lifespan=_ciclo_de_vida,
     title="Busão AÍ · Monitor Inteligente da Mobilidade",
     version=config.VERSAO,
     description=(
@@ -40,6 +50,7 @@ app = FastAPI(
     ),
 )
 app.include_router(whatsapp.router)
+app.router.routes.append(servidor_mcp.rota)
 
 
 @app.exception_handler(NaoEncontrado)
@@ -327,6 +338,7 @@ def inicio():
 <p>Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day.</p>
 <p>Relógio simulado do replay: <code>{relogio}</code></p>
 <ul>
+  <li><a href="/chat">Conversar com o Busão AÍ</a>: pergunte quando passa o ônibus ou qual pegar</li>
   <li><a href="/operador">Painel do operador</a>: métricas, eventos e fila de triagem</li>
   <li><a href="/v1/saude">Estado do serviço e janelas de dados</a> (<code>/v1/saude</code>)</li>
   <li><a href="/docs">Documentação e teste das rotas</a> (<code>/docs</code>)</li>

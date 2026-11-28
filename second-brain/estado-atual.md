@@ -8,7 +8,7 @@ Tudo abaixo está no `main`. São 295 testes passando.
 
 | Item | Situação |
 | --- | --- |
-| Deploy público | **Não começado.** É o único item que desclassifica |
+| Deploy público | **No ar** em <https://busaoai.digitalnvm.com>, com HTTPS e publicação automática pela branch `production` |
 | Código no `main` | Pronto |
 | Link do deploy e exemplo de teste no README | Depende do deploy |
 | Formulário de entrega até 17h30 | Depende do deploy |

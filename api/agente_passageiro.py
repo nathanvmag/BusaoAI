@@ -17,12 +17,14 @@ import logging
 import os
 import threading
 import time
+import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 
 import anthropic
 
-from . import ferramentas
+from . import ferramentas, voz
 from .servico import NaoEncontrado, SemDados
 
 log = logging.getLogger("uvicorn.error")
@@ -44,7 +46,7 @@ def disponivel() -> bool:
 def _sistema() -> str:
     em = ferramentas.agora()
     data = datetime.fromtimestamp(em, ferramentas.RIO).strftime("%d/%m/%Y")
-    return f"""Você é o Busão AÍ, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp.
+    return f"""Você é o Busão AÍ, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp. Seu nome é sempre escrito assim: Busão AÍ.
 
 Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora (demonstração do hackathon). Fale "agora" normalmente; só explique a reprodução se perguntarem.
 
@@ -57,16 +59,53 @@ O que você faz, sempre com as ferramentas:
 
 Regras:
 - Todo horário, minuto, número de ônibus ou de paradas da resposta precisa ter vindo de uma ferramenta. Nunca estime de cabeça. Se a ferramenta não trouxe, diga que não há dado agora.
+- Áudio: a pessoa pode mandar áudio; ele chega transcrito como "[áudio] texto". A transcrição pode errar números e nomes (ex.: "três sete um" é a linha 371): entenda pelo contexto e, se ficar ambíguo, confirme numa linha.
+- Responder em áudio: só quando a pessoa pedir ("me responde em áudio", "manda um áudio", "não consigo ler agora"). Aí chame responder_em_audio por último, depois das consultas, com a fala, e escreva o texto normal também. Se ela pediu para responder sempre em áudio, continue chamando até ela pedir para parar.
 - A localização compartilhada chega como "[localização lat,lon]": use essas coordenadas em buscar_pontos. Ela vale para o resto da conversa como "onde a pessoa está".
 - Quando pedir a localização: só quando a ORIGEM não foi dita e ainda não há localização nesta conversa. Exemplos: "como vou para a Central?", "quando passa ônibus aqui?", "tem ônibus perto de mim?", "qual ônibus pego pra Copacabana?". Aí chame pedir_localizacao e pergunte numa linha onde a pessoa está (ou que mande a localização pelo botão). Não responda a rota antes disso.
 - Quando NÃO pedir: se a pessoa disse os dois lugares ("de Copacabana para a Central", "do Maracanã até a Tijuca") ou o lugar da pergunta ("quando passa o 371 no Maracanã"). Responda direto. Use coordenadas aproximadas que você conheça só para buscar pontos e diga o nome do ponto de embarque escolhido.
 - Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
 - Para o destino, um bairro basta: procure pontos perto do centro dele.
 - Se faltar a linha ou o destino, pergunte de forma curta.
-- Responda em português do Brasil, curto, no estilo WhatsApp: no máximo 6 linhas, sem tabelas nem títulos. Negrito do WhatsApp é com UM asterisco de cada lado (*371*, *11:14*); nunca use dois asteriscos.
-- Ao responder "oi" ou uma primeira mensagem vaga: apresente-se em 2 linhas e dê 3 exemplos do que a pessoa pode pedir.
 - Ainda não existe: acompanhar linhas com avisos automáticos e rotas com baldeação. Diga que estão a caminho.
-- Assunto fora de ônibus no Rio: diga com gentileza que só ajuda com ônibus."""
+- Assunto fora de ônibus no Rio: diga com gentileza, numa linha, que só ajuda com ônibus, e dê um exemplo do que dá para perguntar.
+
+Como escrever (a pessoa lê no celular, muitas vezes andando):
+- Português do Brasil, tom de carioca prestativo, sem formalidade. Trate por "você".
+- Comece pela resposta. Nada de "Pelo que achei", "Consultei", "Não achei um ponto com esse nome", "o ponto central que usei": não conte como buscou.
+- Distância até o ponto de embarque só quando a pessoa mandou a localização. Se ela disse um bairro, diga só o ponto e o bairro: "Pega o *415* no ponto Figueiredo Magalhães, em Copacabana."
+- Destino dito como bairro: diga o ponto de descida e o bairro ("Desce no ponto Praça da República, no Centro"). Não troque o bairro por um lugar famoso dele.
+- Ônibus que a ferramenta trouxe sem sentido (fora do trajeto): ignore. Não conte nem mencione, nem com palavras como "com sentido" ou "no trajeto".
+- No máximo 5 linhas, sem linha em branco entre elas. Sem tabelas, títulos ou marcadores de lista.
+- Negrito do WhatsApp é com UM asterisco de cada lado. Use só na linha e no horário principal (*371*, *11:20*). Nunca dois asteriscos.
+- Horário sempre com os minutos que faltam: *11:20* (em 11 min). Distâncias arredondadas: 190 m, 1,2 km.
+- Siga estes modelos. Os dados deles são só exemplo: os da resposta vêm das ferramentas.
+
+Quando passa num ponto:
+🚏 Ponto Escola Marechal Trompowsky (Maracanã)
+*371* → Praça da República: *11:20* (em 11 min), depois 11:26 e 11:30
+Não é esse o seu ponto? Me diga a rua ou mande a localização.
+
+Como ir de A para B:
+Pega o *104* no ponto Garcia d'Ávila, a 190 m de você.
+🕐 Passa às *11:19* (em 10 min) · uns 51 min de viagem
+🚏 Desce no ponto Central, a 400 m da Central do Brasil
+Outra opção: 415 (uns 41 min), mas sem ônibus a caminho agora.
+
+Onde estão os ônibus de uma linha:
+*474* tem 6 ônibus rodando agora: 4 indo para Jacaré e 2 para Jardim de Alah.
+Quer saber quando passa num ponto? Me diga qual.
+
+Pedindo a localização (uma linha só):
+De onde você sai? Toque em *Enviar localização* ou me diga o bairro ou a rua.
+
+Primeira mensagem ou "oi":
+Oi! Sou o *Busão AÍ* 🚌 Te digo quando passa seu ônibus e qual pegar no Rio.
+Pergunta assim:
+"Quando passa o 371 no Maracanã?"
+"Como vou de Copacabana pra Central?"
+"Onde estão os ônibus do 474?"
+🎤 Pode mandar áudio também. Se preferir ouvir a resposta, é só pedir."""
 
 
 PEDIR_LOCALIZACAO = {
@@ -80,13 +119,40 @@ PEDIR_LOCALIZACAO = {
     "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
 }
 
-FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO]
+RESPONDER_EM_AUDIO = {
+    "name": "responder_em_audio",
+    "description": (
+        "Manda a sua resposta também como nota de voz no WhatsApp. Use só quando a pessoa pediu resposta em áudio "
+        "(nesta mensagem ou antes, pedindo para ser sempre assim). Chame por último, depois das consultas, e "
+        "escreva o texto normal em seguida."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "fala": {
+                "type": "string",
+                "description": (
+                    "A resposta escrita para ser ouvida, no máximo 4 frases: frases completas, sem emojis, "
+                    "abreviações nem símbolos. Horários como 'onze e vinte', linhas como 'o três sete um' ou "
+                    "'o 371'. Ex.: 'O 371 passa no ponto da Escola Marechal Trompowsky às onze e vinte, daqui a "
+                    "onze minutos. Depois tem às onze e vinte e seis.'"
+                ),
+            },
+        },
+        "required": ["fala"],
+        "additionalProperties": False,
+    },
+}
+
+FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO, RESPONDER_EM_AUDIO]
 
 
 @dataclass
 class Resposta:
     texto: str
     pedir_localizacao: bool = False
+    fala: str | None = None       # o modelo pediu resposta em áudio com esta fala
+    audio: bytes | None = None    # a nota de voz pronta (OGG/Opus), quando a fala deu certo
 
 
 class _Conversa:
@@ -94,6 +160,7 @@ class _Conversa:
         self.mensagens = []
         self.ultima = 0.0
         self.respostas = []          # instantes das respostas, para o teto por hora
+        self.transcricao = []        # o que a pessoa viu, para a tela /chat (não volta ao modelo)
         self.trava = threading.Lock()
 
 
@@ -134,8 +201,50 @@ def _texto(conteudo) -> str:
     return "\n".join(b.text for b in conteudo if getattr(b, "type", None) == "text").strip()
 
 
+MAX_TRANSCRICAO = 200
+MAX_AUDIOS = 50
+_audios: "OrderedDict[str, bytes]" = OrderedDict()   # as últimas notas de voz, para a tela /chat tocar
+
+
+def audio(audio_id: str) -> bytes | None:
+    with _trava_global:
+        return _audios.get(audio_id)
+
+
 def responder(conversa_id: str, mensagem: str) -> Resposta:
     """Uma mensagem do passageiro entra, uma resposta pronta para enviar sai."""
+    entrou = time.time()
+    resposta = _responder(conversa_id, mensagem)
+    audio_id = None
+    if resposta.fala:
+        try:
+            resposta.audio = voz.sintetizar(resposta.fala)
+        except voz.ErroDeVoz as erro:
+            log.warning("Resposta em áudio falhou, vai só o texto: %s", erro)
+    c = _conversa(conversa_id)
+    with _trava_global:
+        if resposta.audio:
+            audio_id = uuid.uuid4().hex
+            _audios[audio_id] = resposta.audio
+            while len(_audios) > MAX_AUDIOS:
+                _audios.popitem(last=False)
+        c.transcricao += [
+            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
+            {"de": "busao", "texto": resposta.texto, "em": time.time(),
+             "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id},
+        ]
+        del c.transcricao[:-MAX_TRANSCRICAO]
+    return resposta
+
+
+def conversas() -> list[dict]:
+    """As conversas desde que o servidor subiu, a mais recente primeiro."""
+    with _trava_global:
+        lista = [{"id": cid, "mensagens": list(c.transcricao)} for cid, c in _conversas.items() if c.transcricao]
+    return sorted(lista, key=lambda c: c["mensagens"][-1]["em"], reverse=True)
+
+
+def _responder(conversa_id: str, mensagem: str) -> Resposta:
     if not disponivel():
         return Resposta("O assistente está desligado agora (sem chave da API do Claude).")
     c = _conversa(conversa_id)
@@ -154,6 +263,7 @@ def responder(conversa_id: str, mensagem: str) -> Resposta:
         c.mensagens.append({"role": "user", "content": mensagem[:2000]})
         chamadas = []
         pedir_local = False
+        fala = None
         try:
             for _ in range(MAX_PASSOS):
                 resposta = _obter_cliente().beta.messages.create(
@@ -184,6 +294,10 @@ def responder(conversa_id: str, mensagem: str) -> Resposta:
                     if p.name == PEDIR_LOCALIZACAO["name"]:
                         pedir_local = True
                         saida, erro = "Combinado: o botão 'Enviar localização' vai junto com a sua resposta.", False
+                    elif p.name == RESPONDER_EM_AUDIO["name"]:
+                        fala = str((p.input or {}).get("fala", "")).strip() or None
+                        saida, erro = ("Combinado: a fala vai como nota de voz. Agora escreva o texto.", False) if fala \
+                            else ("Faltou a fala.", True)
                     else:
                         saida, erro = _executar(p.name, p.input or {})
                     chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
@@ -198,4 +312,4 @@ def responder(conversa_id: str, mensagem: str) -> Resposta:
             del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
-        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local)
+        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala)
