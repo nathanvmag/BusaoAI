@@ -182,3 +182,51 @@ def test_fala_que_falha_deixa_so_o_texto(ligado, monkeypatch):
 def test_texto_para_fala_tira_o_que_nao_se_fala():
     from api import voz
     assert voz.texto_para_fala("🚏 Ponto X\n*371* → Centro: *11:20* · uns 5 min") == "Ponto X. 371 sentido Centro: 11:20, uns 5 min"
+
+
+def test_mandar_no_mapa_vira_pino_com_os_dados_da_tabela(ligado, monkeypatch):
+    monkeypatch.setattr(agente.ferramentas, "_pontos", lambda: {
+        "P1": {"stop_id": "P1", "nome": "Paula Freitas", "lat": -22.97, "lon": -43.18, "linhas": ["100", "415"]}})
+    falso = ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "mandar_no_mapa",
+                                                         {"pontos": [{"stop_id": "P1", "papel": "embarque", "linha": "100"}]})]),
+        NS(stop_reason="end_turn", content=[_texto("Pega o *100*.")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    r = agente.responder("wa:11", "como vou pra Central?")
+    assert r.pinos == [{"nome": "Pegar o 100 aqui: Paula Freitas", "lat": -22.97, "lon": -43.18,
+                        "endereco": "Ponto de ônibus · linhas 100, 415"}]
+    [conversa] = [c for c in agente.conversas() if c["id"] == "wa:11"]
+    assert conversa["mensagens"][-1]["pinos"] == r.pinos
+
+
+def test_pino_de_ponto_que_nao_existe_volta_como_erro(ligado, monkeypatch):
+    monkeypatch.setattr(agente.ferramentas, "_pontos", lambda: {})
+    falso = ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "mandar_no_mapa", {"pontos": [{"stop_id": "X", "papel": "ponto"}]})]),
+        NS(stop_reason="end_turn", content=[_texto("Não achei esse ponto.")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    assert agente.responder("wa:12", "onde fica?").pinos is None
+    assert falso.pedidos[1]["messages"][-1]["content"][0]["is_error"] is True
+
+
+@precisa_dados
+def test_planejar_viagem_traz_onibus_que_da_tempo_de_pegar_e_hora_de_chegada(monkeypatch):
+    from nucleo.tempo import epoch
+    monkeypatch.setattr(ferramentas, "agora", lambda: epoch("2026-01-03T14:10:00Z"))   # dentro do replay
+    r = ferramentas.planejar_viagem(-22.9672, -43.1866, -22.9035, -43.1910)   # Copacabana -> Central
+    com_onibus = [o for o in r["opcoes"] if o["total_min"] is not None]
+    assert com_onibus, r
+    assert [o["total_min"] for o in com_onibus] == sorted(o["total_min"] for o in com_onibus)
+    for o in com_onibus:
+        assert o["embarque"]["caminhada_m"] <= ferramentas.CAMINHADA_MAX_M
+        # Dá tempo de chegar a pé ao ponto antes do ônibus (com 1 min de folga).
+        assert o["proximo_onibus"]["em_min"] >= o["embarque"]["caminhada_min"] - 1.5
+        assert o["total_min"] >= o["viagem_min"]
+
+
+@precisa_dados
+def test_planejar_viagem_sem_ponto_perto_avisa():
+    r = ferramentas.planejar_viagem(-23.5, -44.5, -22.9035, -43.1910)          # no meio do mar
+    assert r["opcoes"] == [] and "ponto" in r["aviso"]
