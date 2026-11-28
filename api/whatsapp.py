@@ -76,6 +76,8 @@ def responder_e_enviar(para: str, texto: str) -> None:
         enviar_pedido_localizacao(para, resposta.texto)
     else:
         enviar_texto(para, resposta.texto)
+    for pino in resposta.pinos or []:
+        enviar_pino(para, pino)
 
 
 def _env(nome: str, padrao: str = "") -> str:
@@ -217,6 +219,12 @@ def enviar_audio(para: str, ogg: bytes) -> bool:
         or _enviar(para, {"type": "audio", "audio": {"id": midia}})
 
 
+def enviar_pino(para: str, pino: dict) -> bool:
+    """Um ponto como mensagem de localização: no celular abre o mapa com um toque."""
+    return _enviar(para, {"type": "location", "location": {
+        "latitude": pino["lat"], "longitude": pino["lon"], "name": pino["nome"][:100], "address": pino["endereco"][:100]}})
+
+
 def _enviar(para: str, conteudo: dict) -> bool:
     """Manda uma mensagem pela Cloud API. Erros vão para o log, não derrubam o webhook."""
     token = _env("WHATSAPP_TOKEN")
@@ -321,7 +329,8 @@ def conversar(pergunta: PerguntaWeb):
     except ValueError as erro:
         raise HTTPException(422, str(erro))
     # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
-    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao, "audio": r.audio is not None}
+    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao, "audio": r.audio is not None,
+            "pinos": r.pinos or []}
 
 
 class Velocidade(BaseModel):

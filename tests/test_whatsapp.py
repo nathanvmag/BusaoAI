@@ -275,3 +275,16 @@ def test_audio_do_agente_toca_pelo_id(cliente, monkeypatch):
     r = cliente.get("/v1/agente/audios/abc", headers=DE_FORA)
     assert r.status_code == 200 and r.content == b"OggS" and r.headers["content-type"] == "audio/ogg"
     assert cliente.get("/v1/agente/audios/outro").status_code == 404
+
+
+def test_pinos_vao_depois_do_texto(cliente, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    ordem = []
+    monkeypatch.setattr(whatsapp, "enviar_texto", lambda para, texto: ordem.append(("texto", texto)))
+    monkeypatch.setattr(whatsapp, "_enviar", lambda para, c: ordem.append((c["type"], c.get("location"))) or True)
+    pino = {"nome": "Pegar o 100 aqui: Paula Freitas", "lat": -22.97, "lon": -43.18, "endereco": "Ponto de ônibus · linhas 100"}
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder",
+                        lambda conversa, texto: whatsapp.agente_passageiro.Resposta("Pega o *100*.", pinos=[pino]))
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert ordem == [("texto", "Pega o *100*."),
+                     ("location", {"latitude": -22.97, "longitude": -43.18, "name": pino["nome"], "address": pino["endereco"]})]
