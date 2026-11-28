@@ -1,37 +1,121 @@
-# BUSÃO · riobusao-buildersday
+# BUSÃO · Monitor Inteligente da Mobilidade
 
-Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day Rio (28/11/2026).
+Builders Day Rio, 28/11/2026.
 
-Projeto em construção. O planejamento está em [second-brain](second-brain/README.md).
+- **Nome do time:** Busão (provisório)
+- **Integrantes:** Daniel, Nathan, Nathasha e Vic
+- **Trilha:** Prefeitura do Rio
 
-## Estado
+> Projeto em construção. Este README será completado até a entrega.
 
-O serviço sobe e responde à rota de saúde. As rotas de previsão ainda não existem.
+## Problema
 
-## Rodar com Docker
+Cerca de 3 milhões de passageiros usam por dia o transporte municipal do Rio. No ponto de ônibus não há informação de quando o próximo veículo chega. A SMTR publica o planejado (GTFS) e recebe a posição de cada veículo por GPS, mas as duas coisas não são cruzadas em tempo real.
+
+## O que já funciona
+
+**Previsão de chegada (Nível 1).** Para um veículo e um ponto, o serviço diz quando ele chega.
+
+| Medida | Resultado |
+| --- | --- |
+| Dentro de 2 minutos, rede inteira, dia fora do treino | **77,6%** em 63.955 pedidos de 308 linhas |
+| Dentro de 2 minutos, cinco exemplos da organização | **78,2%** |
+| Linha de base da organização no caso principal | 41,4% |
+| Regra de bolso da organização (1,3 min por ponto) | 46,0% |
+
+A nota real dos casos de entrega fica com os jurados. Os números acima são de um sábado do histórico que não entrou no treino. Detalhes e limites em [second-brain/validacao.md](second-brain/validacao.md).
+
+Entregas de previsão:
+
+- [entregas/previsoes-caso-principal.csv](entregas/previsoes-caso-principal.csv): 42.480 pedidos
+- [entregas/previsoes-caso-adicional.csv](entregas/previsoes-caso-adicional.csv): 226 pedidos
+
+## O que ainda falta
+
+- Detector de eventos (Nível 2) e `eventos.csv`.
+- Agente de triagem com operador humano (Nível 3) e `decisoes.csv`.
+- Deploy público.
+
+## Como a previsão é feita
+
+1. Os pontos pedidos são localizados num traçado da linha, na ordem do trajeto.
+2. O último GPS do veículo é projetado nesse traçado, para saber quanto do trecho atual falta.
+3. A chegada soma o tempo típico de cada trecho à frente: a mediana do que os ônibus levaram naquele trecho em três sábados do histórico.
+4. Trecho sem histórico usa o tempo planejado do GTFS, corrigido. Sem nada, vale 1,3 minuto por ponto. Nenhum pedido fica em branco.
+
+Só entra na conta o GPS medido antes do instante da previsão e recebido em um minuto anterior a ele, como manda o desafio.
+
+## Arquitetura
+
+Um serviço Python só, em Docker.
+
+| Pasta | Papel |
+| --- | --- |
+| `preparo/` | Transforma os dados brutos nas tabelas: roteiro, tempos por trecho e GPS do replay |
+| `nucleo/` | A previsão e tudo de que ela depende. Uma função só atende o CSV e a API |
+| `api/` | Rotas HTTP (FastAPI) |
+| `scripts/` | Geração das entregas e validação |
+| `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
+| `tests/` | 160 testes automáticos |
+| `second-brain/` | Planejamento e decisões |
+
+A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
+
+Onde entram os agentes e a decisão humana: ainda não implementado. O desenho está em [second-brain/agente.md](second-brain/agente.md).
+
+Como a IA foi usada para construir: o código, os testes e a documentação foram escritos no dia do evento com o Claude Code, com o time decidindo o escopo e revisando.
+
+## Rodar
 
 ```bash
 docker compose up --build
 ```
 
-Depois abra <http://localhost:8000/v1/saude>. A documentação das rotas fica em <http://localhost:8000/docs>.
+Abra <http://localhost:8000/docs> para testar as rotas.
 
-## Rodar sem Docker
+Exemplo para testar a previsão: em `POST /v1/previsoes`, envie
 
-Precisa de Python 3.11.
+```json
+{
+  "feita_em": "2026-01-03T14:10:00Z",
+  "id_veiculo": "SA-00001",
+  "stop_ids": ["3065O00003C0", "3065O00004C0", "3065O00005C0"]
+}
+```
+
+A resposta traz a chegada prevista em cada ponto. São as mesmas três primeiras linhas de `entregas/previsoes-caso-adicional.csv`.
+
+Outras rotas:
+
+| Rota | Para quê |
+| --- | --- |
+| `GET /v1/pontos/{stop_id}/previsoes?em=` | Próximos ônibus a chegar num ponto |
+| `GET /v1/veiculos/{id}/previsoes?em=` | Próximos pontos de um veículo |
+| `GET /v1/veiculos?servico=371&em=` | Onde está cada ônibus de uma linha |
+| `POST /v1/previsoes/lote` | Recebe o CSV de pedidos e devolve o CSV de entrega |
+| `GET /v1/saude` | Estado do serviço e janelas de dados |
+
+Sem Docker, com Python 3.11:
 
 ```bash
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/uvicorn api.app:app --reload
-```
-
-## Testes
-
-```bash
+RELOGIO_INICIAL=2026-01-03T14:10:00Z .venv/bin/uvicorn api.app:app --reload
 .venv/bin/python -m pytest
 ```
 
-## Configuração
+## O que veio pronto
 
-As variáveis estão em [.env.example](.env.example). Valor inválido derruba o serviço na subida, com a mensagem do erro.
+- **Dados:** GPS, GTFS, chegadas observadas e pedidos fornecidos pela organização, com origem na SMTR, Prefeitura do Rio de Janeiro. Não estão no repositório, exceto as tabelas derivadas em `data/`.
+- **Medição:** a nota segue o `avaliar_previsao.py` da organização, usado para conferência.
+- **Bibliotecas:** FastAPI, Uvicorn, DuckDB e NumPy. Para testes, pytest e httpx.
+
+Todo o código deste repositório foi escrito no dia 28/11/2026, depois das 10h.
+
+## Deploy
+
+Pendente.
+
+## Vídeo demo
+
+Pendente.

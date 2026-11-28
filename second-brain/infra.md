@@ -10,7 +10,7 @@ Um serviço Python só, empacotado em Docker. Nada de segunda linguagem.
 | Servidor web | FastAPI com Uvicorn | Rotas `/v1/...` e a página de teste dos jurados |
 | Dados do modelo | Arquivos Parquet lidos com DuckDB | Roteiro, tempos por trecho e GPS do replay. Só leitura |
 | Estado do sistema | Postgres | O que nasce em produção: eventos, triagens, decisões e assinaturas |
-| Agente | API do Claude, modelo `claude-opus-5-5` | Triagem dos alertas |
+| Agente | API do Claude, modelo `claude-sonnet-5-5` | Triagem dos alertas |
 | Empacotamento | Docker | A mesma imagem roda no notebook e no deploy |
 | Deploy | Plataforma que publica a partir do Dockerfile do repositório | Um push no `main` publica |
 

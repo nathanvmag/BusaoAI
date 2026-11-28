@@ -41,7 +41,7 @@ Previsão de chegada (Nível 1) e detector de eventos (Nível 2) são código, s
 
 | Campo | Quem preenche | Exemplo |
 | --- | --- | --- |
-| `avaliado_em`, `modelo_triagem` | Agente | `claude-opus-5-5` |
+| `avaliado_em`, `modelo_triagem` | Agente | `claude-sonnet-5-5` |
 | `confianca_triagem` | Agente | `0.80` |
 | `recomendacao` | Agente | `avisar` ou `nao_avisar` |
 | `texto_sugerido` | Agente | "Linha 371 sentido Praça Seca com intervalo acima do normal. Próximo ônibus em 6 min no ponto Albano." |
@@ -127,9 +127,9 @@ Esse número aparece no README e no pitch, ao lado da nota de previsão.
 ## Escolha técnica
 
 - **Onde roda:** no próprio serviço Python do time, usando a API de mensagens do Claude com uso de ferramentas. O laço fica no repositório, onde os jurados leem.
-- **Modelo:** `claude-opus-5-5`.
+- **Modelo:** `claude-sonnet-5-5`.
 - **Saída final:** estruturada e validada por esquema, com os campos da tabela "Sai" acima.
-- **Custo estimado:** cerca de US$ 0,17 por triagem (aproximadamente 30 mil tokens de entrada e 2,5 mil de saída). É estimativa, ainda não medida.
+- **Custo estimado:** cerca de US$ 0,09 por triagem (aproximadamente 30 mil tokens de entrada e 2,5 mil de saída). É estimativa, ainda não medida. O orçamento do time é de US$ 100.
 - **Chave da API:** em variável de ambiente no deploy, nunca no repositório, que é público.
 - Ao implementar, seguir a documentação do SDK em vez de escrever as chamadas de memória.
 

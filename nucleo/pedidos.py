@@ -2,7 +2,7 @@
 import csv
 from collections import defaultdict
 
-from .gps import disponiveis
+from .posicoes import GpsEmMemoria
 from .tempo import epoch, iso
 
 COLUNAS_ENTREGA = ["feita_em", "id_veiculo", "stop_id", "chegada_prevista"]
@@ -27,16 +27,21 @@ def agrupar(pedidos):
     return grupos
 
 
-def responder(pedidos, gps, previsor):
+def responder(pedidos, fonte, previsor):
     """Calcula a previsão de cada pedido.
+
+    `fonte` entrega os registros de GPS que existiam em cada instante: um
+    GpsEmMemoria, um Posicoes, ou o dicionário devolvido por ler_gps.
 
     Devolve (linhas, origens): as linhas no formato de entrega, na ordem dos
     pedidos e sem chave repetida, e a origem de cada previsão.
     """
+    if isinstance(fonte, dict):
+        fonte = GpsEmMemoria(fonte)
     respostas = {}
     for (feita_em, veiculo), pontos in agrupar(pedidos).items():
         instante = epoch(feita_em)
-        registros = disponiveis(gps.get(veiculo, []), instante)
+        registros = fonte.disponiveis(veiculo, instante)
         for stop_id, previsao in zip(pontos, previsor.prever_grupo(instante, registros, pontos)):
             respostas[(feita_em, veiculo, stop_id)] = previsao
     linhas, origens, vistas = [], [], set()

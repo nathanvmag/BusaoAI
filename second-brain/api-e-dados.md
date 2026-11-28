@@ -182,7 +182,7 @@ A saída do passo 4 tem exatamente as colunas de `referencias/modelo-decisoes.cs
 ### Escolha técnica do agente
 
 - **Onde roda:** dentro do próprio serviço de vocês, com a API de mensagens do Claude e uso de ferramentas. As ferramentas são funções do mesmo processo, e os jurados leem o laço no repositório.
-- **Modelo:** `claude-opus-5-5`.
+- **Modelo:** `claude-sonnet-5-5`.
 - **Saída:** estruturada, validada por esquema, para nunca gravar uma linha quebrada no `decisoes.csv`.
 - Ao implementar, conferir a forma exata das chamadas na documentação do SDK em vez de escrever de memória.
 

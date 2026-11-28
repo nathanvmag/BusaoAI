@@ -1,0 +1,167 @@
+"""O que as rotas fazem, sem HTTP: liga o roteiro, o previsor e os registros de GPS.
+
+Toda previsão passa por Previsor.prever_grupo, a mesma função que gerou os CSVs
+de entrega. As rotas só montam a pergunta e formatam a resposta.
+"""
+from functools import lru_cache
+
+from nucleo.pedidos import responder
+from nucleo.posicoes import Posicoes
+from nucleo.previsao import Previsor
+from nucleo.roteiro import Roteiro
+from nucleo.tempo import epoch, iso
+from nucleo.trajeto import localizar, pontos_ate, proximos_pontos
+
+from . import config
+
+RECENTE_S = 300.0
+
+
+class SemDados(Exception):
+    """As tabelas necessárias ainda não foram geradas."""
+
+
+class NaoEncontrado(Exception):
+    """Linha, traçado, ponto ou veículo que não existe nos dados."""
+
+
+class Servico:
+    def __init__(self, caminho_pontos, caminho_vertices, caminho_trechos, caminho_posicoes):
+        self.roteiro = Roteiro(caminho_pontos, caminho_vertices, caminho_trechos)
+        self.previsor = Previsor(self.roteiro)
+        self.posicoes = Posicoes(caminho_posicoes)
+
+    # ---------- roteiro ----------
+
+    def linhas(self):
+        saida = []
+        for servico in sorted(self.roteiro.por_servico):
+            tracados = [self.roteiro.tracados[s] for s in self.roteiro.por_servico[servico]]
+            saida.append({
+                "servico": servico,
+                "tracados": [{"shape_id": t.shape_id, "destino": t.destino, "pontos": len(t.stop_ids)} for t in tracados],
+            })
+        return saida
+
+    def tracado(self, shape_id: str):
+        t = self.roteiro.tracados.get(shape_id)
+        if t is None:
+            raise NaoEncontrado(f"traçado {shape_id!r} não existe")
+        return {
+            "shape_id": t.shape_id, "servico": t.servico, "destino": t.destino,
+            "extensao_m": round(float(t.dist[-1]), 1),
+            "pontos": [
+                {"stop_sequence": t.seqs[i], "stop_id": t.stop_ids[i], "stop_name": t.nomes[i], "dist_m": round(float(t.dist[i]), 1)}
+                for i in range(len(t.stop_ids))
+            ],
+        }
+
+    # ---------- previsão ----------
+
+    def _formatar(self, em, stop_id, previsao, tracado=None):
+        nome = ""
+        if tracado is not None and stop_id in tracado.indices:
+            nome = tracado.nomes[tracado.indices[stop_id][0]]
+        return {
+            "stop_id": stop_id, "stop_name": nome,
+            "chegada_prevista": iso(previsao.chegada),
+            "minutos": round((previsao.chegada - em) / 60, 1),
+            "origem": previsao.origem,
+        }
+
+    def prever(self, em: float, veiculo: str, stop_ids):
+        """A pergunta do desafio: quando o veículo chega a cada ponto da lista, que vem em ordem de trajeto."""
+        registros = self.posicoes.disponiveis(veiculo, em)
+        previsoes = self.previsor.prever_grupo(em, registros, list(stop_ids))
+        return {
+            "feita_em": iso(em), "id_veiculo": veiculo,
+            "ultimo_gps": iso(registros[-1].t) if registros else None,
+            "previsoes": [self._formatar(em, s, p) for s, p in zip(stop_ids, previsoes)],
+        }
+
+    def prever_veiculo(self, em: float, veiculo: str, quantos: int = 15):
+        """Os próximos pontos do veículo, descobertos pela posição dele no traçado."""
+        registros = self.posicoes.disponiveis(veiculo, em)
+        if not registros:
+            raise NaoEncontrado(f"veículo {veiculo!r} sem GPS nos 15 minutos antes de {iso(em)}")
+        recentes = [r for r in registros if em - r.t <= RECENTE_S]
+        local = localizar(self.roteiro, recentes)
+        if local is None:
+            raise NaoEncontrado(f"veículo {veiculo!r} sem posição recente num traçado conhecido em {iso(em)}")
+        tracado, percorrido, fora = local
+        pontos = proximos_pontos(tracado, percorrido, quantos)
+        previsoes = self.previsor.prever_grupo(em, registros, pontos)
+        return {
+            "feita_em": iso(em), "id_veiculo": veiculo, "servico": registros[-1].servico,
+            "shape_id": tracado.shape_id, "destino": tracado.destino,
+            "ultimo_gps": iso(registros[-1].t), "percorrido_m": round(percorrido, 1), "fora_do_tracado_m": round(fora, 1),
+            "previsoes": [self._formatar(em, s, p, tracado) for s, p in zip(pontos, previsoes)],
+        }
+
+    def prever_ponto(self, em: float, stop_id: str, servico: str = None, limite: int = 5):
+        """Os próximos ônibus a chegar num ponto: a pergunta do passageiro."""
+        shapes = [s for s in self.roteiro.por_ponto.get(stop_id, ())
+                  if servico is None or self.roteiro.tracados[s].servico == servico]
+        if not shapes:
+            raise NaoEncontrado(f"ponto {stop_id!r} não existe" + (f" na linha {servico!r}" if servico else ""))
+        ultimos = self.posicoes.ultimos(em, shape_ids=shapes, recente_s=RECENTE_S)
+        fonte = self.posicoes.em_memoria(ultimos, em - 900.0, em)
+        chegadas = []
+        for veiculo in ultimos:
+            registros = fonte.disponiveis(veiculo, em)
+            local = localizar(self.roteiro, registros)
+            if local is None:
+                continue
+            tracado, percorrido, _ = local
+            pontos = pontos_ate(tracado, percorrido, stop_id)
+            if not pontos:
+                continue
+            previsao = self.previsor.prever_grupo(em, registros, pontos)[-1]
+            item = self._formatar(em, stop_id, previsao, tracado)
+            item.update({
+                "id_veiculo": veiculo, "servico": tracado.servico, "destino": tracado.destino,
+                "pontos_a_frente": len(pontos), "ultimo_gps": iso(registros[-1].t),
+            })
+            chegadas.append(item)
+        chegadas.sort(key=lambda c: c["chegada_prevista"])
+        return {"em": iso(em), "stop_id": stop_id, "chegadas": chegadas[:limite]}
+
+    def veiculos(self, em: float, servico: str):
+        """Onde está cada ônibus da linha no instante `em`."""
+        if servico not in self.roteiro.por_servico:
+            raise NaoEncontrado(f"linha {servico!r} não existe")
+        saida = []
+        for veiculo, r in self.posicoes.ultimos(em, servico=servico, recente_s=RECENTE_S).items():
+            local = localizar(self.roteiro, [r])
+            item = {"id_veiculo": veiculo, "lat": r.lat, "lon": r.lon, "ultimo_gps": iso(r.t),
+                    "shape_id": r.shape_id or None, "destino": None, "percorrido_m": None, "proximo_ponto": None}
+            if local is not None:
+                tracado, percorrido, _ = local
+                proximos = proximos_pontos(tracado, percorrido, 1)
+                item.update({"destino": tracado.destino, "percorrido_m": round(percorrido, 1),
+                             "proximo_ponto": proximos[0] if proximos else None})
+            saida.append(item)
+        return {"em": iso(em), "servico": servico, "veiculos": saida}
+
+    def lote(self, pedidos):
+        """Responde uma lista de pedidos no formato de entrega. É o que gera o CSV."""
+        instantes = {p["feita_em"] for p in pedidos}
+        tempos = [epoch(i) for i in instantes]
+        fonte = self.posicoes.em_memoria({p["id_veiculo"] for p in pedidos}, min(tempos) - 900.0, max(tempos))
+        linhas, _ = responder(pedidos, fonte, self.previsor)
+        return linhas
+
+    def janelas(self):
+        return [{"dia": dia, "primeiro_registro": iso(inicio), "ultimo_registro": iso(fim),
+                 "registros": n, "veiculos": veiculos}
+                for dia, inicio, fim, n, veiculos in self.posicoes.janelas()]
+
+
+@lru_cache(maxsize=1)
+def obter_servico() -> Servico:
+    """O serviço carregado uma vez, na primeira requisição que precisa dele."""
+    faltando = [nome for nome, caminho in config.TABELAS.items() if not caminho.is_file()]
+    if faltando:
+        raise SemDados("tabelas ausentes: " + ", ".join(faltando))
+    t = config.TABELAS
+    return Servico(t["tracado_pontos"], t["tracado_vertices"], t["tempos_trecho"], t["posicoes"])

@@ -11,6 +11,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 | [regras-do-hackathon.md](regras-do-hackathon.md) | O que é obrigatório, o que desclassifica, prazos e como a nota é calculada |
 | [api-e-dados.md](api-e-dados.md) | Como os dados são tratados, quais tabelas existem e quais rotas a API expõe |
 | [agente.md](agente.md) | O que o agente de triagem faz, com quais ferramentas e como é medido |
+| [validacao.md](validacao.md) | Como a previsão e a API foram validadas, os números e os limites |
 | [infra.md](infra.md) | A stack, o que roda no contêiner, onde ficam os dados e como é o deploy |
 | [escopo-produto.md](escopo-produto.md) | A ideia do BUSÃO: chatbot no WhatsApp e app web com mapa |
 | [produto-x-api.md](produto-x-api.md) | Se o plano da API atende ao produto, o que falta e como entra o tempo real |
@@ -40,7 +41,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 
 ## Em aberto
 
-- A nota do método por trechos ainda não foi medida.
+- A nota real nos casos de entrega: o gabarito fica com os jurados. Fora da amostra, o modelo faz 77,6%.
 - Onde fazer o deploy.
 - Onde entra o operador humano, já que o produto é voltado ao passageiro e o Nível 3 pede revisão humana.
 - Caminho de teste para os jurados pela web, sem depender do WhatsApp.
