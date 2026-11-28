@@ -25,7 +25,7 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import config, servidor_mcp, whatsapp
+from . import config, minhas_linhas, servidor_mcp, whatsapp
 from .avisos import obter_avisos
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
@@ -51,6 +51,7 @@ app = FastAPI(
     ),
 )
 app.include_router(whatsapp.router)
+app.include_router(minhas_linhas.router)
 app.router.routes.append(servidor_mcp.rota)
 app.router.routes.extend(servidor_mcp.rotas_do_icone)
 
