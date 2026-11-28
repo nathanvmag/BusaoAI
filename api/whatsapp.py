@@ -295,6 +295,9 @@ async def receber(request: Request, tarefas: BackgroundTasks):
 class PerguntaWeb(BaseModel):
     sessao: str = Field(..., min_length=4, max_length=64, description="Id qualquer que identifica a conversa no navegador.")
     mensagem: str = Field(..., min_length=1, max_length=2000)
+    dia: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                               description="Sábado do replay para esta conversa (AAAA-MM-DD), de /v1/replay/dias. "
+                                           "Sem ele, vale o relógio simulado do serviço.")
 
 
 # A conversa pela web é pública. O teto por conversa não segura quem abre muitas
@@ -320,10 +323,34 @@ def conversar(pergunta: PerguntaWeb):
         raise HTTPException(503, "Agente desligado: falta ANTHROPIC_API_KEY no servidor.")
     if not _dentro_do_teto_web():
         raise HTTPException(429, "Muitas conversas nesta hora. Tente de novo daqui a pouco.")
-    r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
+    try:
+        extra = {"dia": pergunta.dia} if pergunta.dia else {}
+        r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem, **extra)
+    except ValueError as erro:
+        raise HTTPException(422, str(erro))
     # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
     return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao, "audio": r.audio is not None,
             "pinos": r.pinos or []}
+
+
+class Velocidade(BaseModel):
+    sessao: str = Field(..., min_length=4, max_length=64)
+    velocidade: int = Field(..., description="1, 2, 5 ou 10")
+
+
+@router.post("/v1/agente/relogio", tags=["agente"], summary="Velocidade do relógio simulado de uma conversa do simulador")
+def velocidade_do_relogio(pedido: Velocidade):
+    try:
+        agente_passageiro.mudar_velocidade(f"web:{pedido.sessao}", pedido.velocidade)
+    except ValueError as erro:
+        raise HTTPException(422, str(erro))
+    return {"velocidade": pedido.velocidade}
+
+
+@router.get("/v1/replay/dias", tags=["agente"], summary="Os sábados que o replay tem, para escolher no simulador")
+def dias_do_replay():
+    """As datas são as dos arquivos da organização, que trocou as datas reais dos casos."""
+    return {"dias": agente_passageiro.dias_do_replay()}
 
 
 PAGINA_CHAT = Path(__file__).with_name("chat.html")
@@ -366,7 +393,8 @@ def listar_conversas(request: Request, id: Optional[str] = None):
         ident = c["id"]
         if canal == "wa" and not _acesso_local(request):
             ident = "wa:" + hashlib.sha256(quem.encode()).hexdigest()[:12]
-        saida.append({"id": ident, "canal": canal, "rotulo": rotulo, "mensagens": c["mensagens"]})
+        saida.append({"id": ident, "canal": canal, "rotulo": rotulo, "dia": c.get("dia"), "relogio": c.get("relogio"),
+                      "mensagens": c["mensagens"]})
     return {"conversas": saida}
 
 

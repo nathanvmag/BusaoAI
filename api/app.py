@@ -13,7 +13,7 @@ from typing import List, Optional
 import hmac
 
 import anthropic
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,7 @@ from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
 from . import config, servidor_mcp, whatsapp
+from .avisos import obter_avisos
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
 
@@ -279,20 +280,46 @@ class Decisao(BaseModel):
 
 
 @app.post("/v1/triagens/{id_evento}/decisao", summary="O operador aceita, rejeita ou ajusta a recomendação", tags=["triagem"])
-def decidir(id_evento: str, corpo: Decisao, registro=Depends(obter_registro),
-            x_operador_token: Optional[str] = Header(None)):
+def decidir(id_evento: str, corpo: Decisao, tarefas: BackgroundTasks, registro=Depends(obter_registro),
+            avisos=Depends(obter_avisos), x_operador_token: Optional[str] = Header(None)):
+    """Grava a decisão. Se ela libera um texto para o público, o aviso vai a quem acompanha a linha."""
     if config.OPERADOR_TOKEN and not hmac.compare_digest(x_operador_token or "", config.OPERADOR_TOKEN):
         raise HTTPException(401, "informe o cabeçalho X-Operador-Token")
     if corpo.decisao not in DECISOES:
         raise HTTPException(422, f"`decisao` inválida: {corpo.decisao!r}. Use uma de: {', '.join(DECISOES)}")
     try:
-        return registro.decidir(id_evento, corpo.decisao, corpo.operador, corpo.texto_final)
+        triagem = registro.decidir(id_evento, corpo.decisao, corpo.operador, corpo.texto_final)
     except KeyError:
         raise HTTPException(404, f"o evento {id_evento!r} ainda não foi triado")
     except JaDecidido as erro:
         raise HTTPException(409, str(erro))
     except ValueError as erro:
         raise HTTPException(422, str(erro))
+    aviso = avisos.publicar(triagem)
+    for destinatario in (aviso or {}).get("destinatarios", []):
+        tarefas.add_task(avisos.entregar, aviso, destinatario)
+    pessoas = len({d["usuario"] for d in (aviso or {}).get("destinatarios", [])})
+    return {**triagem, "aviso": None if aviso is None else {"texto": aviso["texto"], "pessoas": pessoas}}
+
+
+@app.get("/v1/avisos", summary="Avisos aprovados que chegaram a uma pessoa", tags=["passageiro"])
+def avisos_da_pessoa(usuario: str = Query(..., description="wa:<telefone> ou web:<sessão>", examples=["web:abc123"]),
+                     avisos=Depends(obter_avisos)):
+    """O que a caixa de avisos da tela do passageiro mostra: o mais recente primeiro."""
+    if not usuario.startswith("web:"):
+        raise HTTPException(404, "só as conversas da web podem ser consultadas por aqui")
+    return {"avisos": [{"id_evento": a["id_evento"], "servico": a["servico"], "texto": a["texto"],
+                        "publicado_em": iso(a["publicado_real"])} for a in avisos.avisos_de(usuario)]}
+
+
+@app.get("/v1/avisos/{id_evento}/entregas", summary="Para quem um aviso foi e como terminou", tags=["triagem"])
+def entregas_do_aviso(id_evento: str, avisos=Depends(obter_avisos)):
+    """O telefone de quem assinou pelo WhatsApp sai mascarado: o deploy é público."""
+    def mascarar(usuario):
+        canal, _, quem = usuario.partition(":")
+        return f"{canal}:{whatsapp._mascara(quem)}" if canal == "wa" else usuario
+    return {"entregas": [{"usuario": mascarar(e["usuario"]), "canal": e["canal"], "situacao": e["situacao"],
+                          "atualizado_em": iso(e["atualizado_real"])} for e in avisos.entregas(id_evento)]}
 
 
 @app.get("/v1/decisoes/resumo", summary="Concordância entre o agente e o operador", tags=["triagem"])
