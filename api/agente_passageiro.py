@@ -44,7 +44,7 @@ def disponivel() -> bool:
 def _sistema() -> str:
     em = ferramentas.agora()
     data = datetime.fromtimestamp(em, ferramentas.RIO).strftime("%d/%m/%Y")
-    return f"""Você é o BUSÃO, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp.
+    return f"""Você é o Busão AÍ, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp.
 
 Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora (demonstração do hackathon). Fale "agora" normalmente; só explique a reprodução se perguntarem.
 

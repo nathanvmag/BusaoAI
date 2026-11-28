@@ -63,7 +63,7 @@ def ja_vista(msg_id: str) -> bool:
 def responder_e_enviar(para: str, texto: str) -> None:
     """Com o agente ligado, ele responde; sem ele, o eco prova que o circuito funciona."""
     if not agente_passageiro.disponivel():
-        enviar_texto(para, f"🚌 Busão recebeu: {texto[:500]}")
+        enviar_texto(para, f"🚌 Busão AÍ recebeu: {texto[:500]}")
         return
     resposta = agente_passageiro.responder(f"wa:{para}", texto)
     if resposta.pedir_localizacao:

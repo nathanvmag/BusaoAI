@@ -74,7 +74,7 @@ def test_verificacao_sem_token_configurado_nao_aceita_nada(cliente):
 def test_mensagem_de_texto_gera_resposta_eco(cliente, envios):
     r = cliente.post(ROTA, json=EVENTO_TEXTO)
     assert r.status_code == 200
-    assert envios == [("5521999990000", "🚌 Busão recebeu: quando passa o 474?")]
+    assert envios == [("5521999990000", "🚌 Busão AÍ recebeu: quando passa o 474?")]
 
 
 def test_status_de_entrega_nao_gera_resposta(cliente, envios):

@@ -1,8 +1,8 @@
-# BUSÃO · Monitor Inteligente da Mobilidade
+# Busão AÍ · Monitor Inteligente da Mobilidade
 
 Builders Day Rio, 28/11/2026.
 
-- **Nome do time:** Busão (provisório)
+- **Nome do time e do app:** Busão AÍ
 - **Integrantes:** Daniel, Nathan, Nathasha e Vic
 - **Trilha:** Prefeitura do Rio
 

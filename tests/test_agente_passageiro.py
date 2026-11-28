@@ -65,7 +65,7 @@ def test_erro_da_ferramenta_volta_para_o_modelo_como_erro(ligado, monkeypatch):
 
 def test_historico_continua_na_mensagem_seguinte(ligado, monkeypatch):
     falso = ClienteFalso([
-        NS(stop_reason="end_turn", content=[_texto("Oi! Sou o BUSÃO.")]),
+        NS(stop_reason="end_turn", content=[_texto("Oi! Sou o Busão AÍ.")]),
         NS(stop_reason="end_turn", content=[_texto("Qual ponto?")]),
     ])
     monkeypatch.setattr(agente, "_cliente", falso)

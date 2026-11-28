@@ -1,4 +1,4 @@
-"""Serviço do BUSÃO: Monitor Inteligente da Mobilidade.
+"""Serviço do Busão AÍ: Monitor Inteligente da Mobilidade.
 
 Rotas de previsão de chegada. Toda rota que depende do tempo recebe `em`, o
 instante da previsão em UTC, e só enxerga o GPS que existia antes dele.
@@ -31,7 +31,7 @@ from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, 
 LOTE_MAX_BYTES = 8 * 1024 * 1024
 
 app = FastAPI(
-    title="BUSÃO · Monitor Inteligente da Mobilidade",
+    title="Busão AÍ · Monitor Inteligente da Mobilidade",
     version=config.VERSAO,
     description=(
         "Previsão de chegada de ônibus do Rio a partir do GPS da SMTR e do GTFS planejado. "
@@ -316,14 +316,14 @@ def inicio():
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BUSÃO · Monitor da Mobilidade</title>
+<title>Busão AÍ · Monitor da Mobilidade</title>
 <style>
   body {{ font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }}
   code {{ background: #f1f1f1; padding: .1rem .3rem; border-radius: .25rem; }}
 </style>
 </head>
 <body>
-<h1>BUSÃO</h1>
+<h1>Busão AÍ</h1>
 <p>Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day.</p>
 <p>Relógio simulado do replay: <code>{relogio}</code></p>
 <ul>

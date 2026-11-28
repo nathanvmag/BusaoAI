@@ -221,7 +221,7 @@ As notas do time falam em "agentes ativando outros agentes", com um agente para 
   - investigador em `medium`.
 - **Saída do investigador:** estruturada e validada por esquema, com os campos da tabela "O que sai". Assim o `decisoes.csv` nunca recebe uma linha quebrada.
 - **Recusas do modelo:** se o modelo recusar um pedido por política, a API refaz a chamada num modelo substituto (`fallbacks: "default"`).
-- **Custo estimado:** cerca de US$ 0,09 por triagem (aproximadamente 30 mil tokens de entrada e 2,5 mil de saída). É estimativa, ainda não medida. O orçamento do time é de US$ 100.
+- **Custo medido:** cerca de US$ 0,02 por triagem (7 a 13 mil tokens de entrada e 500 a 800 de saída), em 10 triagens reais. O orçamento do time é de US$ 100.
 - **WhatsApp:** pela Cloud API da Meta. O webhook precisa responder rápido, então a resposta do agente vai numa mensagem separada.
 - **Chaves:** `ANTHROPIC_API_KEY` e `TOMTOM_API_KEY` ficam em variável de ambiente no deploy, nunca no repositório, que é público.
 - **Ao implementar,** seguir a documentação do SDK em vez de escrever as chamadas de memória.
@@ -242,7 +242,7 @@ As notas do time falam em "agentes ativando outros agentes", com um agente para 
 
 ## Estado
 
-Implementado e testado com um modelo simulado: 63 testes cobrem as ferramentas, o laço, o registro e as rotas. Ainda não rodou com o modelo de verdade, porque depende da chave da API no serviço. O `decisoes.csv` sai de `GET /v1/decisoes.csv` depois que uma pessoa decidir os alertas.
+Implementado e testado: 69 testes com modelo simulado cobrem as ferramentas, o laço, o registro e as rotas. O investigador também rodou com o modelo de verdade nos 10 eventos da linha 371 do caso adicional: 7 recomendações de avisar e 3 de não avisar, com 4 ou 5 consultas cada. O `decisoes.csv` sai de `GET /v1/decisoes.csv` depois que uma pessoa decidir os alertas, o que ainda não aconteceu.
 
 Onde está cada parte:
 
