@@ -10,7 +10,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 | --- | --- |
 | [regras-do-hackathon.md](regras-do-hackathon.md) | O que é obrigatório, o que desclassifica, prazos e como a nota é calculada |
 | [api-e-dados.md](api-e-dados.md) | Como os dados são tratados, quais tabelas existem e quais rotas a API expõe |
-| [agente.md](agente.md) | O que o agente de triagem faz, com quais ferramentas e como é medido |
+| [agente.md](agente.md) | Os dois agentes (investigador e passageiro), as ferramentas, onde o humano entra e como é medido |
 | [infra.md](infra.md) | A stack, o que roda no contêiner, onde ficam os dados e como é o deploy |
 | [escopo-produto.md](escopo-produto.md) | A ideia do BUSÃO: chatbot no WhatsApp e app web com mapa |
 | [produto-x-api.md](produto-x-api.md) | Se o plano da API atende ao produto, o que falta e como entra o tempo real |

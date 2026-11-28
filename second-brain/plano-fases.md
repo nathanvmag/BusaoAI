@@ -73,7 +73,7 @@ Ao fim desta fase, o projeto já está classificado e o jurado consegue usar.
 | Item | Detalhe |
 | --- | --- |
 | Detector por regras | Buraco de intervalo e comboio primeiro, depois atraso. Roda sobre o GPS ao vivo |
-| Agente de triagem | Como em [agente.md](agente.md), com três ferramentas de contexto novas: `consultar_chuva` (Open-Meteo), `consultar_feriado` (BrasilAPI e lista do Rio) e `consultar_incidentes` (TomTom, incidentes num raio do ônibus parado) |
+| Agente investigador | Triagem de eventos e de denúncias, como em [agente.md](agente.md), com três ferramentas de contexto novas: `consultar_chuva` (Open-Meteo), `consultar_feriado` (BrasilAPI e lista do Rio) e `consultar_incidentes` (TomTom, incidentes num raio do ônibus parado) |
 | "Vou pegar muito trânsito?" | Ferramenta `consultar_transito` do agente do passageiro: velocidade atual contra velocidade livre (TomTom Flow) em pontos do trajeto que falta |
 | Tela do operador | Aceita, rejeita ou ajusta cada alerta. A decisão fica gravada e gera o `decisoes.csv` |
 | Aviso aos assinantes | Alerta aprovado vai pelo WhatsApp para quem acompanha a linha |
