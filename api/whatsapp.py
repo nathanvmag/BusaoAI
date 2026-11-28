@@ -26,11 +26,13 @@ import hmac
 import json
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
@@ -211,11 +213,29 @@ class PerguntaWeb(BaseModel):
     mensagem: str = Field(..., min_length=1, max_length=2000)
 
 
+# A conversa pela web é pública. O teto por conversa não segura quem abre muitas
+# conversas, então há também um teto para a soma de todas, por hora.
+_respostas_web: deque = deque()
+
+
+def _dentro_do_teto_web() -> bool:
+    teto = int(os.environ.get("AGENTE_WEB_RESPOSTAS_POR_HORA", "300") or 300)
+    agora = time.time()
+    while _respostas_web and agora - _respostas_web[0] > 3600:
+        _respostas_web.popleft()
+    if len(_respostas_web) >= teto:
+        return False
+    _respostas_web.append(agora)
+    return True
+
+
 @router.post("/v1/agente/conversa", tags=["agente"], summary="Conversa com o agente do passageiro, sem WhatsApp")
 def conversar(pergunta: PerguntaWeb):
     """O mesmo agente do WhatsApp, para testar pelo navegador ou por curl."""
     if not agente_passageiro.disponivel():
         raise HTTPException(503, "Agente desligado: falta ANTHROPIC_API_KEY no servidor.")
+    if not _dentro_do_teto_web():
+        raise HTTPException(429, "Muitas conversas nesta hora. Tente de novo daqui a pouco.")
     r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
     # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
     return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao}
@@ -231,21 +251,35 @@ def _acesso_local(request: Request) -> bool:
     return not encaminhado and (request.client.host if request.client else "") in _LOCAIS
 
 
+def _ve_todas_as_conversas(request: Request) -> bool:
+    """Quem está nesta máquina vê tudo. De fora, só com CHAT_MOSTRAR_WHATSAPP=1 no servidor."""
+    return _acesso_local(request) or os.environ.get("CHAT_MOSTRAR_WHATSAPP", "").strip() == "1"
+
+
 @router.get("/chat", response_class=HTMLResponse, include_in_schema=False)
-def pagina_chat(request: Request):
-    """Tela de desenvolvimento: as conversas do WhatsApp como o passageiro vê, e um simulador."""
-    if not _acesso_local(request):
-        raise HTTPException(404)
+def pagina_chat():
+    """Conversa com o agente do passageiro pelo navegador. É pública: é por onde o jurado testa."""
     return PAGINA_CHAT.read_text(encoding="utf-8")
 
 
 @router.get("/v1/agente/conversas", include_in_schema=False)
-def listar_conversas(request: Request):
-    if not _acesso_local(request):
-        raise HTTPException(404)
+def listar_conversas(request: Request, id: Optional[str] = None):
+    """As conversas para a tela /chat.
+
+    Quem acessa de fora só recebe a própria conversa do simulador, pelo id que o
+    navegador dele criou. As conversas do WhatsApp trazem mensagens e localização
+    de outras pessoas, e por isso não saem para a internet.
+    """
+    todas = _ve_todas_as_conversas(request)
     saida = []
     for c in agente_passageiro.conversas():
+        if not todas and not (c["id"].startswith("web:") and c["id"] == id):
+            continue
         canal, _, quem = c["id"].partition(":")
         rotulo = f"WhatsApp {_mascara(quem)}" if canal == "wa" else f"Simulador {quem[-4:]}"
-        saida.append({"id": c["id"], "canal": canal, "rotulo": rotulo, "mensagens": c["mensagens"]})
+        # O id de uma conversa do WhatsApp é o telefone. Para fora desta máquina sai um código no lugar.
+        ident = c["id"]
+        if canal == "wa" and not _acesso_local(request):
+            ident = "wa:" + hashlib.sha256(quem.encode()).hexdigest()[:12]
+        saida.append({"id": ident, "canal": canal, "rotulo": rotulo, "mensagens": c["mensagens"]})
     return {"conversas": saida}

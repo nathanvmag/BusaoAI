@@ -157,7 +157,9 @@ O serviço roda em replay: reproduz o GPS da SMTR dos sábados dos casos, e o ho
 
 A resposta traz a chegada prevista em cada ponto: 14:10:29, 14:11:09 e 14:12:03 (UTC). São as três primeiras linhas de `entregas/previsoes-caso-adicional.csv`. Troque `feita_em` e a resposta muda, porque a conta é refeita a cada chamada.
 
-**2. Eventos e triagem.** Abra <https://busaoai.digitalnvm.com/operador>:
+**2. Conversa com o agente do passageiro.** Abra <https://busaoai.digitalnvm.com/chat> e escreva, por exemplo, `Quando passa o 371 na Praça Seca?`. A resposta traz o ponto, o sentido e os minutos que faltam, calculados no horário simulado do replay. É o mesmo agente que atende no WhatsApp.
+
+**3. Eventos e triagem.** Abra <https://busaoai.digitalnvm.com/operador>:
 
 1. No campo "Número da linha", digite `371` e clique em "Ver linha". Aparecem os intervalos por sentido e os eventos detectados.
 2. Na "Fila de triagem" estão os alertas que o agente já investigou. Clique em "consultas do agente" para ver o que ele consultou antes de recomendar.

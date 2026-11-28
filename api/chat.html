@@ -112,7 +112,8 @@ function simulador(id) { return id && id.startsWith("web:"); }
 
 async function carregar() {
   try {
-    const r = await fetch("/v1/agente/conversas");
+    // De fora da máquina do servidor, só volta a conversa do simulador deste navegador.
+    const r = await fetch("/v1/agente/conversas" + (simulador(atual) ? "?id=" + encodeURIComponent(atual) : ""));
     conversas = (await r.json()).conversas;
   } catch { return; }
   desenharLista(); desenharChat();
@@ -184,6 +185,8 @@ $("lugares").insertAdjacentHTML("beforeend", Object.keys(LUGARES).map((n) => `<b
 $("lugares").querySelectorAll("button").forEach((b) => b.onclick = () => {
   const [lat, lon] = LUGARES[b.textContent]; enviar(`[localização ${lat},${lon}]`);
 });
+// Quem chega pela primeira vez já cai num simulador pronto para digitar.
+if (!atual) { atual = "web:" + Math.random().toString(36).slice(2, 10); localStorage.setItem("busao-conversa", atual); }
 carregar(); setInterval(() => { if (!pendente) carregar(); }, 3000);
 </script>
 </body>
