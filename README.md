@@ -25,7 +25,13 @@ Cerca de 3 milhões de pessoas usam por dia os ônibus municipais do Rio. No pon
 
 Do outro lado, quem opera o serviço não tem como olhar 494 linhas ao mesmo tempo. Dois ônibus colados, um buraco de 25 minutos ou um desvio passam despercebidos, e o passageiro só descobre esperando.
 
-## Resumo da solução
+**Quem tem a dor.** O passageiro no ponto e o servidor da operação que acompanha as linhas.
+
+**Como resolvem hoje.** O passageiro vai para o ponto e espera, ou consulta um horário planejado que não sabe onde o ônibus está de verdade. O operador olha linha por linha e só fica sabendo de um problema quando alguém reclama.
+
+**Quanto custa.** O custo é tempo. Como conta ilustrativa: se cada um dos 3 milhões de passageiros esperasse 5 minutos a menos por dia, seriam 250 mil horas devolvidas à cidade por dia. Para a operação, o custo é o alerta que chega tarde ou não chega.
+
+## Resumo
 
 O Busão AÍ atende os dois usuários da trilha com os mesmos dados:
 
@@ -47,7 +53,9 @@ flowchart LR
   PREV --> MCP["Servidor MCP<br/>para a IA de qualquer pessoa"]
 ```
 
-## Teste você mesmo
+## Deploy: exemplo para o jurado testar
+
+**<https://busaoai.digitalnvm.com>**
 
 O serviço roda em **replay**: reproduz o GPS da SMTR dos sábados dos casos, e o **horário simulado aparece em toda tela e em toda resposta**. Nenhum resultado é fixo no código: cada chamada refaz a conta para o instante pedido.
 
@@ -128,7 +136,7 @@ Arquivos de entrega:
 - [entregas/eventos.csv](entregas/eventos.csv): 861 eventos
 - `decisoes.csv`: gerado ao vivo em [/v1/decisoes.csv](https://busaoai.digitalnvm.com/v1/decisoes.csv), com as decisões que o operador registra no painel
 
-## Fluxo agêntico
+## Arquitetura e abordagem: como os agentes atuam
 
 São dois agentes, com papéis e limites diferentes. O detector é feito de **regras**; a triagem usa um **modelo de linguagem** (`claude-sonnet-5-5`). São avaliadores diferentes, como a Prefeitura pede.
 
@@ -171,7 +179,7 @@ Só entra na conta o GPS medido antes do instante da previsão e recebido em um 
 
 Escolhemos código em vez de aprendizado de máquina de propósito: cada previsão diz de onde veio (`trechos`, `planejado` ou `regra`), roda em milissegundos e pode ser conferida à mão.
 
-## Arquitetura
+## Arquitetura: o serviço por dentro
 
 Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o estado (triagens, decisões, assinaturas e avisos) em SQLite.
 
