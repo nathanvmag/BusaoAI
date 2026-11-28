@@ -1,0 +1,47 @@
+# Second brain
+
+Planejamento do time para o Builders Day Rio (28/11/2026), trilha Prefeitura do Rio: Monitor Inteligente da Mobilidade.
+
+Tudo aqui foi escrito no dia do evento. São documentos de decisão, não código.
+
+## Documentos
+
+| Arquivo | O que responde |
+| --- | --- |
+| [regras-do-hackathon.md](regras-do-hackathon.md) | O que é obrigatório, o que desclassifica, prazos e como a nota é calculada |
+| [api-e-dados.md](api-e-dados.md) | Como os dados são tratados, quais tabelas existem e quais rotas a API expõe |
+| [agente.md](agente.md) | O que o agente de triagem faz, com quais ferramentas e como é medido |
+| [infra.md](infra.md) | A stack, o que roda no contêiner, onde ficam os dados e como é o deploy |
+| [escopo-produto.md](escopo-produto.md) | A ideia do BUSÃO: chatbot no WhatsApp e app web com mapa |
+| [produto-x-api.md](produto-x-api.md) | Se o plano da API atende ao produto, o que falta e como entra o tempo real |
+
+## Decisões tomadas
+
+| Decisão | Motivo |
+| --- | --- |
+| Trilha Prefeitura do Rio | Problema de dados com nota objetiva; três do time são de dados |
+| Um serviço Python só, em Docker | Scripts da organização são Python; modelo e API no mesmo processo; uma stack e um deploy |
+| Parquet com DuckDB para os dados do modelo | Só leitura, consulta SQL sobre arquivo, pouca memória |
+| Postgres só para o estado | Eventos, triagens, decisões e assinaturas precisam sobreviver a um reinício |
+| Sem PHP ou Node hoje | Uma segunda stack não rende ponto e dobra o deploy |
+| Uma função `prever` para a API e para o CSV | A API e a entrega nunca divergem |
+| Detector por regras, triagem com modelo de linguagem | Atende ao pedido de "modelo diferente" da Prefeitura |
+| Produto fica para depois do modelo | Primeiro o modelo roda nos dados e a API bate com os CSVs |
+
+## Ordem de trabalho
+
+1. Tratar os dados e gerar as tabelas.
+2. Modelo de previsão medido nos exemplos com o script da organização.
+3. Gerar os dois CSVs obrigatórios e enviar a primeira entrega.
+4. Subir a API em cima da mesma função de previsão.
+5. Conferir a API contra os CSVs entregues.
+6. Detector de eventos e agente de triagem.
+7. Produto: telas do passageiro e do operador.
+
+## Em aberto
+
+- A nota do método por trechos ainda não foi medida.
+- Onde fazer o deploy.
+- Onde entra o operador humano, já que o produto é voltado ao passageiro e o Nível 3 pede revisão humana.
+- Caminho de teste para os jurados pela web, sem depender do WhatsApp.
+- Busca de trajeto de um ponto até um destino: boa ideia, fora do escopo de hoje.
