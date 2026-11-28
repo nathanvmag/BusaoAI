@@ -2,14 +2,14 @@
 
 Onde o código está em relação ao [plano por fases](plano-fases.md), às 13h35 de 28/11. O plano foi escrito antes de boa parte disto existir, então vários itens das fases 0 a 2 já estão prontos.
 
-Tudo abaixo está no branch `feat/previsao-api`, que já contém o `main` e o webhook do WhatsApp. São 280 testes passando.
+Tudo abaixo está no `main`. São 295 testes passando.
 
 ## O que falta para a entrega valer
 
 | Item | Situação |
 | --- | --- |
 | Deploy público | **Não começado.** É o único item que desclassifica |
-| Código no `main` | **Falta juntar** o branch no `main` |
+| Código no `main` | Pronto |
 | Link do deploy e exemplo de teste no README | Depende do deploy |
 | Formulário de entrega até 17h30 | Depende do deploy |
 
@@ -34,7 +34,7 @@ Tudo abaixo está no branch `feat/previsao-api`, que já contém o `main` e o we
 | CSVs de previsão | Prontos e conferidos: 42.480 e 226 pedidos. A API devolve os mesmos números |
 | "Há X minutos" | A idade do GPS já vem nas respostas (`ultimo_gps`) |
 | Coletor ao vivo | **Falta.** Existe o cliente da API (`nucleo/aovivo.py`), mas nada grava em `posicoes` |
-| Agente do passageiro | **Falta**, ou está no branch local `feat/whatsapp-agente` de outra sessão, ainda não enviado |
+| Agente do passageiro | Pronto no WhatsApp e em `POST /v1/agente/conversa`, com seis ferramentas, incluindo linhas entre uma origem e um destino |
 | Linha e ponto favoritos, assinaturas | **Falta** |
 
 ## Fase 2: eventos, triagem e operador
@@ -62,4 +62,4 @@ Tudo abaixo está no branch `feat/previsao-api`, que já contém o `main` e o we
 | `main` | Documentação e o plano por fases |
 | `feat/previsao-api` | Tudo: previsão, detector, agente de triagem, painel do operador e webhook do WhatsApp |
 | `feat/whatsapp-webhook` | Já incorporado ao branch acima |
-| `feat/whatsapp-agente` | Local, em outra sessão, ainda não enviado |
+| `feat/whatsapp-agente` | Incorporado ao `main` às 13h40. A pasta daquela sessão ainda tem as mesmas mudanças sem commit |

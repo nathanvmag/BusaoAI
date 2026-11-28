@@ -29,8 +29,13 @@ import os
 import urllib.error
 import urllib.request
 
+from collections import OrderedDict
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+
+from . import agente_passageiro
 
 # Logger do uvicorn: assim as linhas aparecem no terminal sem configurar nada.
 log = logging.getLogger("uvicorn.error")
@@ -38,6 +43,33 @@ log = logging.getLogger("uvicorn.error")
 router = APIRouter(tags=["WhatsApp"])
 
 ROTA = "/webhooks/whatsapp"
+
+# A Meta reenvia o mesmo evento quando demora a receber o 200: guardamos os ids já vistos.
+_vistas: "OrderedDict[str, None]" = OrderedDict()
+_MAX_VISTAS = 2000
+
+
+def ja_vista(msg_id: str) -> bool:
+    if not msg_id:
+        return False
+    if msg_id in _vistas:
+        return True
+    _vistas[msg_id] = None
+    while len(_vistas) > _MAX_VISTAS:
+        _vistas.popitem(last=False)
+    return False
+
+
+def responder_e_enviar(para: str, texto: str) -> None:
+    """Com o agente ligado, ele responde; sem ele, o eco prova que o circuito funciona."""
+    if not agente_passageiro.disponivel():
+        enviar_texto(para, f"🚌 Busão recebeu: {texto[:500]}")
+        return
+    resposta = agente_passageiro.responder(f"wa:{para}", texto)
+    if resposta.pedir_localizacao:
+        enviar_pedido_localizacao(para, resposta.texto)
+    else:
+        enviar_texto(para, resposta.texto)
 
 
 def _env(nome: str, padrao: str = "") -> str:
@@ -89,20 +121,35 @@ def mensagens_recebidas(evento: dict) -> list[dict]:
     return saida
 
 
-def enviar_texto(para: str, texto: str) -> None:
-    """Manda uma mensagem de texto pela Cloud API. Erros vão para o log, não derrubam o webhook."""
+def enviar_texto(para: str, texto: str) -> bool:
+    return _enviar(para, {"type": "text", "text": {"body": texto}})
+
+
+LIMITE_CORPO_INTERATIVO = 1024
+
+
+def enviar_pedido_localizacao(para: str, texto: str) -> bool:
+    """Manda o texto com o botão 'Enviar localização'. Se a Meta recusar, manda só o texto."""
+    if len(texto) > LIMITE_CORPO_INTERATIVO:
+        enviar_texto(para, texto)
+        texto = "Toque no botão para mandar onde você está:"
+    pedido = {
+        "type": "interactive",
+        "interactive": {"type": "location_request_message", "body": {"text": texto},
+                        "action": {"name": "send_location"}},
+    }
+    return _enviar(para, pedido) or enviar_texto(para, texto)
+
+
+def _enviar(para: str, conteudo: dict) -> bool:
+    """Manda uma mensagem pela Cloud API. Erros vão para o log, não derrubam o webhook."""
     token = _env("WHATSAPP_TOKEN")
     numero_id = _env("WHATSAPP_PHONE_NUMBER_ID")
     if not token or not numero_id:
         log.info("Sem WHATSAPP_TOKEN ou WHATSAPP_PHONE_NUMBER_ID: resposta não enviada.")
-        return
+        return False
     versao = _env("WHATSAPP_GRAPH_VERSION", "v25.0")
-    corpo = json.dumps({
-        "messaging_product": "whatsapp",
-        "to": para,
-        "type": "text",
-        "text": {"body": texto},
-    }).encode()
+    corpo = json.dumps({"messaging_product": "whatsapp", "recipient_type": "individual", "to": para, **conteudo}).encode()
     pedido = urllib.request.Request(
         f"https://graph.facebook.com/{versao}/{numero_id}/messages",
         data=corpo,
@@ -111,12 +158,14 @@ def enviar_texto(para: str, texto: str) -> None:
     )
     try:
         with urllib.request.urlopen(pedido, timeout=10) as resposta:
-            log.info("Resposta enviada para %s (HTTP %s).", _mascara(para), resposta.status)
+            log.info("Resposta (%s) enviada para %s (HTTP %s).", conteudo["type"], _mascara(para), resposta.status)
+            return True
     except urllib.error.HTTPError as erro:
-        log.warning("Meta recusou o envio para %s: HTTP %s %s",
+        log.warning("Meta recusou o envio (%s) para %s: HTTP %s %s", conteudo["type"],
                     _mascara(para), erro.code, erro.read().decode(errors="replace")[:500])
     except urllib.error.URLError as erro:
         log.warning("Falha de rede ao enviar para %s: %s", _mascara(para), erro.reason)
+    return False
 
 
 @router.get(ROTA, response_class=PlainTextResponse, summary="Verificação da URL pela Meta")
@@ -146,8 +195,26 @@ async def receber(request: Request, tarefas: BackgroundTasks):
         raise HTTPException(400, "Corpo não é JSON.")
 
     for msg in mensagens_recebidas(evento):
+        if ja_vista(msg["id"]):
+            log.info("WhatsApp %s repetido pela Meta: ignorado.", msg["id"])
+            continue
         log.info("WhatsApp de %s (%s): %s", _mascara(msg["de"]), msg["tipo"], msg["texto"][:200])
-        tarefas.add_task(enviar_texto, msg["de"], f"🚌 Busão recebeu: {msg['texto'][:500]}")
+        tarefas.add_task(responder_e_enviar, msg["de"], msg["texto"])
 
     # A Meta só precisa do 200 rápido; se demorar, ela reenvia o evento.
     return {"ok": True}
+
+
+class PerguntaWeb(BaseModel):
+    sessao: str = Field(..., min_length=4, max_length=64, description="Id qualquer que identifica a conversa no navegador.")
+    mensagem: str = Field(..., min_length=1, max_length=2000)
+
+
+@router.post("/v1/agente/conversa", tags=["agente"], summary="Conversa com o agente do passageiro, sem WhatsApp")
+def conversar(pergunta: PerguntaWeb):
+    """O mesmo agente do WhatsApp, para testar pelo navegador ou por curl."""
+    if not agente_passageiro.disponivel():
+        raise HTTPException(503, "Agente desligado: falta ANTHROPIC_API_KEY no servidor.")
+    r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
+    # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
+    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao}

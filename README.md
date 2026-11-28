@@ -44,7 +44,7 @@ O agente já rodou com o modelo de verdade nos 10 eventos da linha 371 do caso a
 
 **Painel do operador**, em `/operador`: retrato da frota no horário simulado, intervalos e eventos por linha, a fila de triagem com o rastro das consultas do agente, e os botões de aceitar, ajustar e rejeitar. A concordância entre o agente e o operador e o gasto do agente aparecem no topo.
 
-**Webhook do WhatsApp** (Cloud API da Meta), em `/webhooks/whatsapp`.
+**Agente do passageiro**, pelo WhatsApp (Cloud API da Meta, em `/webhooks/whatsapp`) e pela rota `POST /v1/agente/conversa`. Ele usa seis ferramentas sobre a mesma API: buscar pontos por nome ou localização, próximos ônibus num ponto, ônibus de uma linha, linhas que ligam uma origem a um destino, previsão para quem já está no ônibus e busca de linhas.
 
 ## O que ainda falta
 
@@ -73,7 +73,7 @@ Um serviço Python só, em Docker.
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
 | `agente/` | Agente de triagem: ferramentas, laço e registro das decisões |
-| `tests/` | 280 testes automáticos |
+| `tests/` | 295 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
@@ -117,6 +117,7 @@ Outras rotas:
 | `GET /v1/triagens?pendentes=true` | Fila do operador |
 | `POST /v1/triagens/{id}/decisao` | O operador aceita, rejeita ou ajusta |
 | `GET /v1/decisoes.csv` | Decisões no formato de entrega |
+| `POST /v1/agente/conversa` | Conversa com o agente do passageiro, sem WhatsApp |
 | `GET /v1/saude` | Estado do serviço e janelas de dados |
 
 Sem Docker, com Python 3.11:

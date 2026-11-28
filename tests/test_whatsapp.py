@@ -34,8 +34,10 @@ EVENTO_STATUS = {
 
 @pytest.fixture
 def cliente(monkeypatch):
-    for nome in ("WHATSAPP_VERIFY_TOKEN", "META_APP_SECRET", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"):
+    for nome in ("WHATSAPP_VERIFY_TOKEN", "META_APP_SECRET", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID",
+                 "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(nome, raising=False)
+    whatsapp._vistas.clear()
     return TestClient(app_module.app)
 
 
@@ -107,3 +109,42 @@ def test_localizacao_vira_texto_legivel():
     [msg] = whatsapp.mensagens_recebidas(evento)
     assert msg["texto"] == "[localização -22.9,-43.2]"
     assert msg["nome"] == "Ana"
+
+
+def test_evento_repetido_pela_meta_responde_uma_vez_so(cliente, envios):
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert len(envios) == 1
+
+
+def test_com_chave_a_resposta_vem_do_agente(cliente, envios, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    perguntas = []
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder",
+                        lambda conversa, texto: perguntas.append((conversa, texto))
+                        or whatsapp.agente_passageiro.Resposta("Passa em *5 min*."))
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert perguntas == [("wa:5521999990000", "quando passa o 474?")]
+    assert envios == [("5521999990000", "Passa em *5 min*.")]
+
+
+def test_quando_o_agente_pede_localizacao_vai_o_botao(cliente, envios, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    botoes = []
+    monkeypatch.setattr(whatsapp, "enviar_pedido_localizacao", lambda para, texto: botoes.append((para, texto)))
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder",
+                        lambda conversa, texto: whatsapp.agente_passageiro.Resposta("Onde você está?", True))
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert botoes == [("5521999990000", "Onde você está?")] and envios == []
+
+
+def test_botao_de_localizacao_recusado_vira_texto(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(whatsapp, "_enviar", lambda para, conteudo: enviados.append(conteudo["type"]) or conteudo["type"] == "text")
+    assert whatsapp.enviar_pedido_localizacao("55", "Onde você está?") is True
+    assert enviados == ["interactive", "text"]
+
+
+def test_conversa_web_sem_chave_avisa_que_esta_desligado(cliente):
+    r = cliente.post("/v1/agente/conversa", json={"sessao": "abcd", "mensagem": "oi"})
+    assert r.status_code == 503
