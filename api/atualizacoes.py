@@ -95,7 +95,7 @@ def passo(agora_real: float = None) -> int:
             except Exception:                  # uma linha com problema não para as outras
                 log.exception("Falha na atualização da linha %s para %s", a["servico"], cid[-6:])
                 continue
-            agente_passageiro.anotar_atualizacao(cid, texto)
+            agente_passageiro.anotar_atualizacao(cid, texto, em_sim=agora_sim)
             enviadas += 1
     return enviadas
 

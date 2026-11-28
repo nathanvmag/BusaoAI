@@ -26,7 +26,7 @@ from functools import lru_cache
 
 import anthropic
 
-from nucleo.tempo import epoch
+from nucleo.tempo import epoch, iso
 
 from . import assinaturas, ferramentas, fonte, voz
 from .servico import NaoEncontrado, SemDados, obter_servico
@@ -569,6 +569,7 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     if retomar:
         _retomar_relogio(conversa_id)
     entrou = time.time()
+    entrou_sim = _hora_sim(c)
     # Consulta no início do minuto simulado: o GPS chega organizado por minuto, e assim o agente e as
     # atualizações automáticas veem os mesmos ônibus no mesmo minuto.
     em = instante(c)
@@ -592,8 +593,8 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
             while len(_audios) > MAX_AUDIOS:
                 _audios.popitem(last=False)
         c.transcricao += [
-            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
-            {"de": "busao", "texto": resposta.texto, "em": time.time(),
+            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou, "hora_sim": entrou_sim},
+            {"de": "busao", "texto": resposta.texto, "em": time.time(), "hora_sim": _hora_sim(c),
              "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id,
              "pinos": resposta.pinos or []},
         ]
@@ -601,20 +602,31 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     return resposta
 
 
+def _hora_sim(c: _Conversa, em: float = None):
+    """O horário simulado da conversa em "HH:MM" do Rio, para o rodapé das mensagens. None sem sábado escolhido."""
+    em = instante(c) if em is None else em
+    return None if em is None else ferramentas.hora_local(em)
+
+
 def anotar_aviso(conversa_id: str, texto: str) -> None:
     """Um aviso aprovado pelo operador entra na conversa: aparece na tela e o modelo fica sabendo dele."""
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "aviso": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c),
+                              "aviso": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
         c.avisos = (c.avisos + [texto])[-5:]
 
 
-def anotar_atualizacao(conversa_id: str, texto: str) -> None:
-    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo."""
+def anotar_atualizacao(conversa_id: str, texto: str, em_sim: float = None) -> None:
+    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo.
+
+    `em_sim` é o instante simulado da previsão, para o rodapé bater com o "🕐" do texto.
+    """
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "atualizacao": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c, em_sim),
+                              "atualizacao": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
 
 
@@ -633,6 +645,27 @@ def _resumo_relogio(c: _Conversa):
     agora = instante(c)
     return {"agora": agora, "hora": ferramentas.hora_local(agora), "velocidade": c.velocidade,
             "andando": c.relogio is not None, "fim": ferramentas.hora_local(c.fim), "acabou": agora >= c.fim}
+
+
+def relogio_mais_recente():
+    """O relógio da conversa com relógio próprio usada por último (simulador ou WhatsApp), para o painel seguir.
+
+    Só o relógio: nada de mensagens, telefone ou id da conversa. None se nenhuma conversa escolheu um sábado,
+    e sempre ao vivo, quando não há relógio simulado para seguir.
+    """
+    if fonte.ao_vivo():
+        return None
+    with _trava_global:
+        candidatas = [(max([c.ultima] + [m["em"] for m in c.transcricao[-1:]]), cid, c)
+                      for cid, c in _conversas.items() if c.dia]
+        if not candidatas:
+            return None
+        _, cid, c = max(candidatas, key=lambda x: x[0])
+        r = _resumo_relogio(c)
+    em = _minuto(r["agora"])
+    return {"dia": c.dia, "hora": ferramentas.hora_local(em), "em": iso(em), "andando": r["andando"],
+            "velocidade": r["velocidade"], "acabou": r["acabou"],
+            "canal": "WhatsApp" if cid.startswith("wa:") else "simulador"}
 
 
 def conversas() -> list[dict]:

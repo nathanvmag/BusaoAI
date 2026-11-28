@@ -256,3 +256,16 @@ def test_triagem_grava_a_fonte_e_o_csv_fica_so_com_o_replay(tmp_path):
         registro_.decidir(id_, "aceitou", "Ana")
     assert registro_.triagem("ev-vivo")["fonte"] == "aovivo"
     assert [l[0] for l in registro_.linhas_csv()] == ["ev-replay"]
+
+
+def test_painel_nao_segue_relogio_de_conversa_ao_vivo(monkeypatch):
+    """O painel pode seguir o relógio simulado de uma conversa; ao vivo não existe esse relógio."""
+    c = agente_passageiro._conversa("web:seguir-aovivo")
+    c.dia, c.em, c.fim = "2026-01-03", T0, T0 + 3600
+    c.transcricao = [{"de": "pessoa", "texto": "oi", "em": time.time()}]
+    try:
+        assert agente_passageiro.relogio_mais_recente() is not None
+        fonte.definir("aovivo", persistir=False)
+        assert agente_passageiro.relogio_mais_recente() is None
+    finally:
+        agente_passageiro._conversas.pop("web:seguir-aovivo", None)
