@@ -155,6 +155,34 @@ def previsoes_do_ponto(stop_id: str, servico_linha: Optional[str] = Query(None, 
     return servico.prever_ponto(em, stop_id, servico_linha, limite)
 
 
+TIPOS_DE_EVENTO = ("comboio", "buraco", "desvio", "atraso")
+
+
+@app.get("/v1/pontos/{stop_id}/passagens", summary="Quem passou num ponto e com que intervalo", tags=["operação"])
+def passagens_no_ponto(stop_id: str, servico_linha: str = Query(..., alias="servico"),
+                       janela_min: int = Query(60, ge=5, le=180),
+                       em: float = Depends(instante), servico: Servico = Depends(obter_servico)):
+    return servico.passagens_no_ponto(em, stop_id, servico_linha, janela_min * 60.0)
+
+
+@app.get("/v1/linhas/{servico_linha}/intervalos", summary="Intervalos, comboios e buracos de uma linha", tags=["operação"])
+def intervalos(servico_linha: str, janela_min: int = Query(60, ge=5, le=180),
+               em: float = Depends(instante), servico: Servico = Depends(obter_servico)):
+    return servico.intervalos(em, servico_linha, janela_min * 60.0)
+
+
+@app.get("/v1/eventos", summary="Eventos candidatos de uma linha", tags=["operação"])
+def eventos(servico_linha: str = Query(..., alias="servico"),
+            tipo: Optional[str] = Query(None, description="comboio, buraco, desvio ou atraso"),
+            confianca_min: float = Query(0.0, ge=0.0, le=1.0),
+            janela_min: int = Query(60, ge=5, le=180),
+            em: float = Depends(instante), servico: Servico = Depends(obter_servico)):
+    """Detector por regras. Cada evento é um candidato, com evidência e grau de confiança."""
+    if tipo is not None and tipo not in TIPOS_DE_EVENTO:
+        raise HTTPException(422, f"`tipo` inválido: {tipo!r}. Use um de: {', '.join(TIPOS_DE_EVENTO)}")
+    return servico.eventos(em, servico_linha, janela_min * 60.0, tipo, confianca_min)
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def inicio():
     relogio = _iso(config.RELOGIO_INICIAL) or "não configurado"

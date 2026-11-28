@@ -18,7 +18,7 @@ Cerca de 3 milhões de passageiros usam por dia o transporte municipal do Rio. N
 
 | Medida | Resultado |
 | --- | --- |
-| Dentro de 2 minutos, rede inteira, dia fora do treino | **77,6%** em 63.955 pedidos de 308 linhas |
+| Dentro de 2 minutos, rede inteira, dia fora do treino | **77,4%** em 64.184 pedidos de 308 linhas |
 | Dentro de 2 minutos, cinco exemplos da organização | **78,2%** |
 | Linha de base da organização no caso principal | 41,4% |
 | Regra de bolso da organização (1,3 min por ponto) | 46,0% |
@@ -30,9 +30,14 @@ Entregas de previsão:
 - [entregas/previsoes-caso-principal.csv](entregas/previsoes-caso-principal.csv): 42.480 pedidos
 - [entregas/previsoes-caso-adicional.csv](entregas/previsoes-caso-adicional.csv): 226 pedidos
 
+**Detector de eventos (Nível 2).** Regras sobre as passagens dos veículos pelos pontos: comboio, buraco de intervalo, desvio e atraso. Cada evento é um candidato, com evidência e grau de confiança.
+
+- [entregas/eventos.csv](entregas/eventos.csv): 861 eventos dos dois sábados
+
+As passagens calculadas reproduzem 99,2% das chegadas observadas da organização, e os intervalos batem com os guias dos exemplos. "Viagem que não saiu" não é detectada.
+
 ## O que ainda falta
 
-- Detector de eventos (Nível 2) e `eventos.csv`.
 - Agente de triagem com operador humano (Nível 3) e `decisoes.csv`.
 - Deploy público.
 
@@ -56,7 +61,7 @@ Um serviço Python só, em Docker.
 | `api/` | Rotas HTTP (FastAPI) |
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
-| `tests/` | 160 testes automáticos |
+| `tests/` | 203 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
@@ -93,6 +98,9 @@ Outras rotas:
 | `GET /v1/veiculos/{id}/previsoes?em=` | Próximos pontos de um veículo |
 | `GET /v1/veiculos?servico=371&em=` | Onde está cada ônibus de uma linha |
 | `POST /v1/previsoes/lote` | Recebe o CSV de pedidos e devolve o CSV de entrega |
+| `GET /v1/eventos?servico=371&em=` | Eventos candidatos de uma linha |
+| `GET /v1/linhas/{servico}/intervalos?em=` | Intervalos, comboios e buracos por sentido |
+| `GET /v1/pontos/{stop_id}/passagens?servico=&em=` | Quem passou num ponto e com que intervalo |
 | `GET /v1/saude` | Estado do serviço e janelas de dados |
 
 Sem Docker, com Python 3.11:

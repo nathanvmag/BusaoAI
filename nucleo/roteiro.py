@@ -40,6 +40,24 @@ class Tracado:
         for i, stop_id in enumerate(stop_ids):
             self.indices[stop_id].append(i)
 
+    def tempo_ate(self, percorrido: float) -> float:
+        """Tempo típico, em segundos, do início do traçado até `percorrido` metros."""
+        return float(np.interp(percorrido, self.dist, self.acumulado_s))
+
+    def projetar_seguindo(self, lat, lon, anterior=None, janela=(-150.0, 2500.0), fora_max_m=60.0):
+        """Projeta dando preferência a um ponto perto da posição anterior do veículo.
+
+        Um traçado pode passar duas vezes pela mesma rua, ou começar e terminar
+        no mesmo lugar. Procurar primeiro perto de onde o veículo estava evita
+        que a posição salte de um trecho para outro. É o método que a
+        organização usa para calcular as chegadas observadas.
+        """
+        if anterior is not None:
+            perto = self.projetar(lat, lon, anterior + janela[0], anterior + janela[1])
+            if perto is not None and perto[1] <= fora_max_m:
+                return perto
+        return self.projetar(lat, lon)
+
     def projetar(self, lat, lon, d_min=-math.inf, d_max=math.inf):
         """Ponto do desenho mais próximo da posição, entre d_min e d_max metros.
 

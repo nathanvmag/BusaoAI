@@ -32,6 +32,15 @@ class GpsEmMemoria:
     def veiculos(self):
         return set(self.por_veiculo)
 
+    def da_linha(self, servico: str, em: float, janela_s: float = 3600.0) -> dict:
+        """Registros de uma linha que existiam em `em`, por veículo, dentro da janela."""
+        saida = {}
+        for veiculo, registros in self.por_veiculo.items():
+            vistos = [r for r in _gps.disponiveis(registros, em, janela_s) if r.servico == servico]
+            if vistos:
+                saida[veiculo] = vistos
+        return saida
+
 
 def gravar_posicoes(por_veiculo: dict, caminho) -> int:
     """Grava os registros limpos em Parquet, ordenados por veículo e horário. Devolve quantos gravou."""
@@ -110,6 +119,24 @@ class Posicoes:
             parametros,
         ).fetchall()
         return {veiculo: Registro(*resto) for veiculo, *resto in linhas}
+
+    def da_linha(self, servico: str, em: float, janela_s: float = 3600.0) -> dict:
+        """Registros de uma linha que existiam em `em`, por veículo, dentro da janela."""
+        linhas = self._cursor().execute(
+            "select id_veiculo, t, lat, lon, coalesce(shape_id, ''), coalesce(servico, ''), recebido from posicoes "
+            "where servico = ? and t >= ? and t < ? and recebido < ? order by id_veiculo, t",
+            [servico, em - janela_s, em, em],
+        ).fetchall()
+        saida = defaultdict(list)
+        for veiculo, *resto in linhas:
+            saida[veiculo].append(Registro(*resto))
+        return dict(saida)
+
+    def linhas_ativas(self, em: float, janela_s: float = 3600.0):
+        """Linhas com algum registro na janela antes de `em`."""
+        return [l[0] for l in self._cursor().execute(
+            "select distinct servico from posicoes where servico is not null and servico <> '' "
+            "and t >= ? and t < ? and recebido < ? order by 1", [em - janela_s, em, em]).fetchall()]
 
     def janelas(self):
         """Dias cobertos pela tabela, com o primeiro e o último registro de cada um."""

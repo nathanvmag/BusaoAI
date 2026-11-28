@@ -5,6 +5,8 @@ de entrega. As rotas só montam a pergunta e formatam a resposta.
 """
 from functools import lru_cache
 
+from nucleo import eventos as _eventos
+from nucleo.passagens import passagens as _passagens
 from nucleo.pedidos import responder
 from nucleo.posicoes import Posicoes
 from nucleo.previsao import Previsor
@@ -150,6 +152,62 @@ class Servico:
         fonte = self.posicoes.em_memoria({p["id_veiculo"] for p in pedidos}, min(tempos) - 900.0, max(tempos))
         linhas, _ = responder(pedidos, fonte, self.previsor)
         return linhas
+
+    # ---- passagens, intervalos e eventos ----
+
+    def _linha(self, servico: str):
+        if servico not in self.roteiro.por_servico:
+            raise NaoEncontrado(f"linha {servico!r} não existe")
+
+    def passagens_no_ponto(self, em: float, stop_id: str, servico: str, janela_s: float = 3600.0):
+        """Quem passou num ponto, e com que intervalo, com o que se sabia em `em`."""
+        self._linha(servico)
+        shapes = [s for s in self.roteiro.por_servico[servico] if stop_id in self.roteiro.tracados[s].indices]
+        if not shapes:
+            raise NaoEncontrado(f"ponto {stop_id!r} não existe na linha {servico!r}")
+        todas = _passagens(self.roteiro, self.posicoes.da_linha(servico, em, janela_s))
+        saida = []
+        for shape_id in shapes:
+            tracado = self.roteiro.tracados[shape_id]
+            no_ponto = sorted((p for p in todas if p.shape_id == shape_id and p.stop_id == stop_id), key=lambda p: p.t)
+            intervalos = [b.t - a.t for a, b in zip(no_ponto, no_ponto[1:])]
+            saida.append({
+                "shape_id": shape_id, "destino": tracado.destino,
+                "mediana_s": round(sorted(intervalos)[len(intervalos) // 2], 1) if intervalos else None,
+                "passagens": [
+                    {"id_veiculo": p.id_veiculo, "horario": iso(p.t),
+                     "intervalo_s": None if i == 0 else round(p.t - no_ponto[i - 1].t, 1)}
+                    for i, p in enumerate(no_ponto)
+                ],
+            })
+        return {"em": iso(em), "janela_min": round(janela_s / 60), "stop_id": stop_id, "servico": servico, "sentidos": saida}
+
+    def intervalos(self, em: float, servico: str, janela_s: float = 3600.0):
+        """Por sentido da linha: ponto de medição, mediana do intervalo, comboios e buracos."""
+        self._linha(servico)
+        resumo = _eventos.resumo_de_intervalos(self.roteiro, servico, self.posicoes.da_linha(servico, em, janela_s))
+        return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico, "sentidos": [
+            {"shape_id": r["shape_id"], "destino": r["destino"], "stop_id": r["stop_id"], "stop_name": r["stop_name"],
+             "passagens": r["passagens"],
+             "mediana_s": None if r["mediana_s"] is None else round(r["mediana_s"], 1),
+             "maior_s": None if r["maior_s"] is None else round(r["maior_s"], 1),
+             "comboios": r["comboios"], "buracos": r["buracos"]}
+            for r in resumo]}
+
+    def detectar_eventos(self, em: float, servico: str, janela_s: float = 3600.0):
+        """Eventos candidatos de uma linha, como objetos Evento."""
+        self._linha(servico)
+        return _eventos.detectar(self.roteiro, servico, self.posicoes.da_linha(servico, em, janela_s), em)
+
+    def eventos(self, em: float, servico: str, janela_s: float = 3600.0, tipo: str = None, confianca_min: float = 0.0):
+        encontrados = [e for e in self.detectar_eventos(em, servico, janela_s)
+                       if (tipo is None or e.tipo == tipo) and e.confianca >= confianca_min]
+        return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico, "eventos": [
+            {"id_evento": e.id_evento, "detectado_em": iso(e.detectado_em), "tipo": e.tipo, "servico": e.servico,
+             "id_veiculo": e.id_veiculo or None, "stop_id": e.stop_id or None, "shape_id": e.shape_id or None,
+             "descricao": e.descricao, "evidencia": e.evidencia, "confianca": e.confianca,
+             "modelo_detector": e.modelo_detector}
+            for e in encontrados]}
 
     def janelas(self):
         return [{"dia": dia, "primeiro_registro": iso(inicio), "ultimo_registro": iso(fim),

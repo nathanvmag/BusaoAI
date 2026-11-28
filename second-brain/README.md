@@ -41,7 +41,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 
 ## Em aberto
 
-- A nota real nos casos de entrega: o gabarito fica com os jurados. Fora da amostra, o modelo faz 77,6%.
+- A nota real nos casos de entrega: o gabarito fica com os jurados. Fora da amostra, a previsão faz 77,4%.
 - Onde fazer o deploy.
 - Onde entra o operador humano, já que o produto é voltado ao passageiro e o Nível 3 pede revisão humana.
 - Caminho de teste para os jurados pela web, sem depender do WhatsApp.
