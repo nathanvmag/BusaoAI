@@ -8,6 +8,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 
 | Arquivo | O que responde |
 | --- | --- |
+| [estado-atual.md](estado-atual.md) | O que já está pronto, o que falta e quem está em qual branch |
 | [regras-do-hackathon.md](regras-do-hackathon.md) | O que é obrigatório, o que desclassifica, prazos e como a nota é calculada |
 | [api-e-dados.md](api-e-dados.md) | Como os dados são tratados, quais tabelas existem e quais rotas a API expõe |
 | [agente.md](agente.md) | O que o agente de triagem faz, com quais ferramentas e como é medido |
