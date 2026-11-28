@@ -11,7 +11,7 @@ echo "GIT_COMMIT=$(git rev-parse --short=12 HEAD)" > /opt/busaoai/commit.env
 systemctl restart busaoai
 
 for _ in $(seq 1 40); do
-    if curl -fsS -m 3 http://127.0.0.1:8100/v1/saude > /dev/null; then
+    if curl -fsS -m 3 http://127.0.0.1:8100/v1/saude > /dev/null 2>&1; then
         echo "no ar: $(git log -1 --format='%h %s')"
         exit 0
     fi
