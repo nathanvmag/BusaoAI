@@ -6,6 +6,7 @@ sem ter vindo do roteiro, dos trechos aprendidos ou do GPS.
 """
 import math
 import unicodedata
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -20,8 +21,15 @@ from .servico import NaoEncontrado, obter_servico
 RIO = ZoneInfo("America/Sao_Paulo")
 
 
+# O dia do replay que a conversa escolheu (no simulador). Vale só durante a resposta àquela conversa.
+INSTANTE_DA_CONVERSA: ContextVar = ContextVar("instante_da_conversa", default=None)
+
+
 def agora() -> float:
-    """O instante das consultas: o relógio simulado do replay ou, sem ele, o relógio de verdade."""
+    """O instante das consultas: o da conversa, o relógio simulado do replay ou, sem eles, o relógio de verdade."""
+    da_conversa = INSTANTE_DA_CONVERSA.get()
+    if da_conversa is not None:
+        return da_conversa
     if config.RELOGIO_INICIAL is not None:
         return config.RELOGIO_INICIAL.timestamp()
     return datetime.now(timezone.utc).timestamp()
