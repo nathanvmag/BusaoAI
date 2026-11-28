@@ -16,11 +16,10 @@ Entregas progressivas são aceitas. Vale a mais recente até o prazo.
 
 - Repositório público no GitHub, com primeiro commit depois das 10h de 28/11.
 - Deploy funcionando, que uma pessoa de fora consiga testar sozinha no próprio computador.
-- `previsoes-caso-principal.csv`, com os 42.480 pedidos respondidos.
-- `previsoes-caso-adicional.csv`, com os 226 pedidos respondidos.
+- A previsão de chegada disponível no deploy.
 - README com: nome do time, integrantes, trilha, problema, resumo, arquitetura, o que veio pronto, link do deploy com exemplo de teste.
 
-Opcional, mas pesa: `eventos.csv` (Nível 2), `decisoes.csv` (Nível 3) e vídeo de até 60 segundos.
+Opcional, mas pesa: `previsoes-caso-principal.csv` (42.480 pedidos), `previsoes-caso-adicional.csv` (226 pedidos), `eventos.csv` (Nível 2), `decisoes.csv` (Nível 3) e vídeo de até 60 segundos. O README da trilha marca os quatro CSVs como opcionais.
 
 ## Desclassifica
 

@@ -25,7 +25,7 @@ Cerca de 3 milhões de passageiros usam por dia o transporte municipal do Rio. N
 
 A nota real dos casos de entrega fica com os jurados. Os números acima são de um sábado do histórico que não entrou no treino. Detalhes e limites em [second-brain/validacao.md](second-brain/validacao.md).
 
-Entregas de previsão:
+Entregas de previsão (a organização passou a tratar os CSVs como opcionais; a previsão no deploy é o que é exigido):
 
 - [entregas/previsoes-caso-principal.csv](entregas/previsoes-caso-principal.csv): 42.480 pedidos
 - [entregas/previsoes-caso-adicional.csv](entregas/previsoes-caso-adicional.csv): 226 pedidos

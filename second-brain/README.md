@@ -15,6 +15,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 | [infra.md](infra.md) | A stack, o que roda no contêiner, onde ficam os dados e como é o deploy |
 | [escopo-produto.md](escopo-produto.md) | A ideia do BUSÃO: chatbot no WhatsApp e app web com mapa |
 | [produto-x-api.md](produto-x-api.md) | Se o plano da API atende ao produto, o que falta e como entra o tempo real |
+| [plano-fases.md](plano-fases.md) | O plano de construção por fases, as APIs testadas e o que fica para depois |
 
 ## Decisões tomadas
 
