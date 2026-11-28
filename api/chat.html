@@ -45,6 +45,8 @@
                background: none; color: var(--azul); font-weight: 600; font-size: 14px; cursor: pointer; }
   .botao-loc:disabled { cursor: default; opacity: .75; }
   .local { font-style: italic; color: var(--suave); }
+  .bolha audio { display: block; width: 260px; height: 36px; margin: 2px 0 6px; }
+  .transcrito { color: var(--suave); font-size: 12px; display: block; margin-bottom: 2px; }
   .digitando { color: var(--suave); font-style: italic; }
   footer { background: #f0f2f5; padding: 8px 14px 12px; }
   #atalhos { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -94,7 +96,7 @@ const LUGARES = {
   "Centro (Carioca)": [-22.9068, -43.1786],
 };
 const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Como vou para a Central do Brasil?",
-                 "De Copacabana para o Centro", "Onde estão os ônibus do 474?", "Me conta uma piada"];
+                 "De Copacabana para o Centro", "Onde estão os ônibus do 474?", "Me responde em áudio: quando passa o 371 no Maracanã?", "Me conta uma piada"];
 
 let conversas = [], atual = localStorage.getItem("busao-conversa"), pendente = null;
 const $ = (id) => document.getElementById(id);
@@ -150,7 +152,10 @@ function desenharChat() {
   const html = msgs.map((m, i) => {
     if (m.de === "digitando") return '<div class="linha"><div class="bolha digitando">digitando…</div></div>';
     const loc = m.texto.match(/^\[localização (-?[\d.]+),(-?[\d.]+)\]$/);
-    const corpo = loc ? `<span class="local">📍 Localização enviada (${(+loc[1]).toFixed(4)}, ${(+loc[2]).toFixed(4)})</span>` : whatsapp(m.texto);
+    const ouvido = m.de === "pessoa" && m.texto.startsWith("[áudio] ");
+    const corpo = loc ? `<span class="local">📍 Localização enviada (${(+loc[1]).toFixed(4)}, ${(+loc[2]).toFixed(4)})</span>`
+      : ouvido ? `<span class="transcrito">🎤 áudio, transcrito:</span>${whatsapp(m.texto.slice(8))}`
+      : (m.audio_id ? `<audio controls preload="none" src="/v1/agente/audios/${m.audio_id}"></audio>` : "") + whatsapp(m.texto);
     const linhas = m.texto.split("\n").filter((l) => l.trim()).length;
     const meta = m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
     const botao = m.botao_localizacao ? `<button class="botao-loc" ${sim && i === ultimaBusao ? "" : "disabled"}>📍 Enviar localização</button>` : "";
