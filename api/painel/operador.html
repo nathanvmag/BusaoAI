@@ -204,6 +204,7 @@
         <div class="campos">
           <div><label for="linha">Número da linha</label><input id="linha" list="linhas" value="371" placeholder="371" size="8"><datalist id="linhas"></datalist></div>
           <button id="ver">Ver linha</button>
+          <a id="mapa-passageiro" href="/minhas-linhas/demo?linha=371" target="_blank" rel="noopener" style="align-self:center;font-size:.85rem;color:var(--azul-medio)">Abrir no mapa do passageiro</a>
         </div>
         <div id="intervalos"></div>
       </section>
@@ -460,6 +461,7 @@ function desenharSentidos(i, passagens, veiculos) {
 async function carregarLinha({ silencioso = false } = {}) {
   const linha = $("linha").value.trim() || estado.linha;
   if (!linha) return avisar("Informe o número da linha.");
+  $("mapa-passageiro").href = "/minhas-linhas/demo?linha=" + encodeURIComponent(linha);
   if (linha !== estado.linha) estado.vistos.clear();
   estado.linha = linha;
   if (!silencioso) $("intervalos").innerHTML = $("eventos").innerHTML = `<div class="vazio">Carregando…</div>`;
@@ -542,6 +544,7 @@ function cartaoTriagem(t, decidida) {
     <p>${esc(e.descricao)}</p>
     <p class="suave"><strong>Por quê:</strong> ${esc(t.justificativa)}</p>
     <div class="consultas">Consultas: ${t.rastro.map(r => `<code>${esc(r.ferramenta)}</code>`).join(" → ")}</div>
+    <p class="suave">${alcance(e.servico, decidida)} · <a href="/minhas-linhas/demo?linha=${encodeURIComponent(e.servico)}" target="_blank" rel="noopener">ver a linha no mapa do passageiro</a></p>
     ${decidida
       ? `<p><span class="etiqueta ${d.decisao_humana === "rejeitou" ? "atencao" : "ok"}">${esc(d.decisao_humana)}</span> <span class="suave">por ${esc(d.operador)} às ${horaRio(d.decidido_em)}</span></p>
          ${d.texto_final ? `<p><strong>Publicado:</strong> ${esc(d.texto_final)}</p>` : `<p class="suave">Nenhum aviso publicado.</p>`}`
@@ -556,8 +559,21 @@ function cartaoTriagem(t, decidida) {
   </div>`;
 }
 
+// Quem acompanha a linha: é para essas pessoas que o aviso vai (WhatsApp, chat e página do mapa).
+function alcance(servico, decidida) {
+  const a = (estado.assinantes || {})[servico];
+  if (!a) return "";
+  if (!a.total) return "Ninguém acompanha esta linha agora";
+  const canais = Object.entries(a.por_canal).map(([c, n]) => `${n} ${{ whatsapp: "no WhatsApp", chat: "no chat", pagina: "na página do mapa" }[c] || c}`).join(", ");
+  return `<strong>${a.total} ${a.total === 1 ? "pessoa acompanha" : "pessoas acompanham"}</strong> esta linha (${canais})${decidida ? "" : " e recebem o aviso se você aprovar"}`;
+}
+
 async function carregarFila() {
   const { triagens } = await api("/v1/triagens");
+  estado.assinantes = estado.assinantes || {};
+  await Promise.all([...new Set(triagens.map(t => t.evento.servico))].map(async s => {
+    try { estado.assinantes[s] = await api(`/v1/linhas/${encodeURIComponent(s)}/assinantes`); } catch (erro) { /* a fila aparece mesmo sem o alcance */ }
+  }));
   triagens.forEach(t => estado.triados.add(t.evento.id_evento));
   const pendentes = triagens.filter(t => !t.decisao), decididas = triagens.filter(t => t.decisao);
   $("fila").innerHTML = pendentes.length ? pendentes.map(t => cartaoTriagem(t, false)).join("")

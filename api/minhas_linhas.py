@@ -4,21 +4,28 @@ Duas partes:
 
 - Rotas de dados, de verdade: o desenho de uma linha no mapa (`/v1/linhas/{servico}/mapa`) e a busca de
   linhas por número, destino ou lugar por onde passam (`/v1/linhas/busca`).
-- Gerenciamento das linhas acompanhadas, em MOCK (`MockAcompanhadas`). O contrato das rotas
-  `/v1/minhas-linhas/{token}` é o que a página usa. A implementação real (registro em SQLite e token pessoal
-  enviado pelo agente no WhatsApp) entra trocando só a classe de armazenamento.
+- Linhas acompanhadas (`Acompanhadas`): as mesmas assinaturas do WhatsApp e do chat, no SQLite. O agente
+  manda o link `/minhas-linhas/<token>?linha=371` e a página abre nas linhas daquela conversa, no relógio
+  simulado dela, com os avisos que o operador aprovou.
 """
+import secrets
+import sqlite3
 import threading
+import time
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from nucleo.tempo import iso
 
 from . import config, ferramentas
+from .assinaturas import Assinaturas, LimiteDeAssinaturas, obter_assinaturas
+from .avisos import obter_avisos
 from .servico import NaoEncontrado, Servico, obter_servico
 
 router = APIRouter()
@@ -133,47 +140,116 @@ def mapa_da_linha(servico_linha: str, servico: Servico = Depends(obter_servico))
     return _mapa_da_linha(servico_linha, _shapes_da_linha(servico, servico_linha))
 
 
-# ------------------------------------------------------------------ linhas acompanhadas (MOCK)
+# ------------------------------------------------------------------ linhas acompanhadas
 
-class MockAcompanhadas:
-    """MOCK: trocar pela implementação real (registro em SQLite e token pessoal enviado pelo WhatsApp).
+_ESQUEMA = """
+create table if not exists paginas (
+    token text primary key,           -- o que vai no link /minhas-linhas/<token>
+    usuario text not null unique,     -- wa:<telefone>, web:<sessão> ou pagina:<token>
+    criado_real real not null
+);
+"""
 
-    Guarda em memória, por token, a lista de linhas acompanhadas. O token `demo` já começa com duas linhas,
-    para a página ter o que mostrar. Some quando o servidor reinicia.
+
+class Acompanhadas:
+    """As linhas acompanhadas de quem abre a página. São as mesmas assinaturas do WhatsApp e do chat.
+
+    Cada conversa ganha um token sem relação com o telefone (`token_de`), que o agente manda no link.
+    Quem abre a página com esse token vê e muda as assinaturas daquela conversa, então o que muda
+    aqui o WhatsApp já sabe, e os avisos aprovados pelo operador chegam a quem acompanha por aqui.
+    Um token que nenhuma conversa recebeu vale como uma pessoa nova, só da página.
     """
 
-    INICIAL = {"demo": ["371", "629"]}
+    DEMO = {"demo": ["371", "629"]}     # o link de demonstração sempre tem o que mostrar
 
-    def __init__(self):
+    def __init__(self, caminho, assinaturas: Assinaturas = None):
+        self.caminho = str(caminho)
+        if self.caminho != ":memory:":
+            Path(self.caminho).parent.mkdir(parents=True, exist_ok=True)
+        self._memoria = sqlite3.connect(":memory:", check_same_thread=False) if self.caminho == ":memory:" else None
+        self._assinaturas = assinaturas
         self._trava = threading.Lock()
-        self._linhas = {t: list(ls) for t, ls in self.INICIAL.items()}
+        with self._con() as con:
+            con.executescript(_ESQUEMA)
+
+    @property
+    def assinaturas(self) -> Assinaturas:
+        return self._assinaturas or obter_assinaturas()
+
+    @contextmanager
+    def _con(self):
+        con = self._memoria or sqlite3.connect(self.caminho, timeout=10)
+        try:
+            yield con
+            con.commit()
+        finally:
+            if self._memoria is None:
+                con.close()
+
+    def token_de(self, usuario: str) -> str:
+        """O token da página de uma conversa. Criado na primeira vez e sempre o mesmo depois."""
+        with self._trava, self._con() as con:
+            linha = con.execute("select token from paginas where usuario = ?", [usuario]).fetchone()
+            if linha:
+                return linha[0]
+            token = secrets.token_hex(8)
+            con.execute("insert into paginas values (?, ?, ?)", [token, usuario, time.time()])
+            return token
+
+    def usuario_de(self, token: str) -> str:
+        with self._con() as con:
+            linha = con.execute("select usuario from paginas where token = ?", [token]).fetchone()
+        return linha[0] if linha else f"pagina:{token}"
 
     def listar(self, token: str) -> list:
-        with self._trava:
-            return list(self._linhas.get(token, []))
+        usuario = self.usuario_de(token)
+        linhas = [a["servico"] for a in self.assinaturas.listar(usuario)]
+        if not linhas and token in self.DEMO:
+            for servico in self.DEMO[token]:
+                self.assinaturas.adicionar(usuario, servico)
+            linhas = list(self.DEMO[token])
+        return linhas
 
     def adicionar(self, token: str, servico: str) -> list:
-        with self._trava:
-            linhas = self._linhas.setdefault(token, [])
-            if servico not in linhas:
-                linhas.append(servico)
-            return list(linhas)
+        self.assinaturas.adicionar(self.usuario_de(token), servico)
+        return self.listar(token)
 
     def remover(self, token: str, servico: str) -> list:
-        with self._trava:
-            linhas = self._linhas.setdefault(token, [])
-            if servico in linhas:
-                linhas.remove(servico)
-            return list(linhas)
+        self.assinaturas.remover(self.usuario_de(token), servico)
+        return self.listar(token)
 
 
-acompanhadas = MockAcompanhadas()
+@lru_cache(maxsize=1)
+def obter_acompanhadas() -> Acompanhadas:
+    """No mesmo arquivo SQLite das assinaturas, das triagens e dos avisos."""
+    return Acompanhadas(config.CAMINHO_REGISTRO)
+
+
+def link_da_linha(usuario: str, linha: str) -> str:
+    """O link que o agente manda: a página da pessoa, já aberta na linha."""
+    return f"{config.URL_PUBLICA}/minhas-linhas/{obter_acompanhadas().token_de(usuario)}?linha={quote(str(linha))}"
+
+
+def _relogio_de(usuario: str):
+    """O "agora" da página: o relógio simulado da conversa da pessoa, quando ela tem um; senão, o do serviço."""
+    from . import agente_passageiro
+    c = agente_passageiro._conversas.get(usuario)
+    em = agente_passageiro.instante(c) if c is not None else None
+    if em is None:
+        return ferramentas.agora(), {"da_conversa": False, "andando": False, "velocidade": 1}
+    return em - em % 60, {"da_conversa": True, "andando": c.relogio is not None, "velocidade": c.velocidade}
 
 
 def _resposta(token: str, linhas: list) -> dict:
-    em = ferramentas.agora()
-    return {"token": token, "linhas": linhas, "em": iso(em), "hora_local": ferramentas.hora_local(em),
-            "fonte": config.FONTE}
+    acompanhadas = obter_acompanhadas()
+    usuario = acompanhadas.usuario_de(token)
+    em, relogio = _relogio_de(usuario)
+    pontos = {a["servico"]: a["stop_id"] for a in acompanhadas.assinaturas.listar(usuario) if a["stop_id"]}
+    avisos = [{"id_evento": a["id_evento"], "servico": a["servico"], "texto": a["texto"]}
+              for a in obter_avisos().das_linhas(linhas)]
+    return {"token": token, "linhas": linhas, "pontos": pontos, "avisos": avisos, "em": iso(em),
+            "hora_local": ferramentas.hora_local(em), "fonte": config.FONTE, "relogio": relogio,
+            "canal": usuario.partition(":")[0]}
 
 
 def _token_valido(token: str) -> str:
@@ -182,26 +258,49 @@ def _token_valido(token: str) -> str:
     return token
 
 
-@router.get("/v1/minhas-linhas/{token}", tags=["passageiro"], summary="Linhas acompanhadas (mock)")
+@router.get("/v1/minhas-linhas/{token}", tags=["passageiro"],
+            summary="Linhas acompanhadas, avisos aprovados delas e o relógio da pessoa")
 def minhas_linhas(token: str):
     token = _token_valido(token)
-    return _resposta(token, acompanhadas.listar(token))
+    return _resposta(token, obter_acompanhadas().listar(token))
 
 
-@router.put("/v1/minhas-linhas/{token}/{servico_linha}", tags=["passageiro"], summary="Acompanhar uma linha (mock)")
+@router.put("/v1/minhas-linhas/{token}/{servico_linha}", tags=["passageiro"], summary="Acompanhar uma linha")
 def acompanhar(token: str, servico_linha: str, servico: Servico = Depends(obter_servico)):
     token = _token_valido(token)
     _shapes_da_linha(servico, servico_linha)
-    return _resposta(token, acompanhadas.adicionar(token, servico_linha))
+    try:
+        return _resposta(token, obter_acompanhadas().adicionar(token, servico_linha))
+    except LimiteDeAssinaturas as erro:
+        raise HTTPException(409, str(erro))
 
 
-@router.delete("/v1/minhas-linhas/{token}/{servico_linha}", tags=["passageiro"], summary="Deixar de acompanhar (mock)")
+@router.delete("/v1/minhas-linhas/{token}/{servico_linha}", tags=["passageiro"], summary="Deixar de acompanhar")
 def deixar_de_acompanhar(token: str, servico_linha: str):
     token = _token_valido(token)
-    return _resposta(token, acompanhadas.remover(token, servico_linha))
+    return _resposta(token, obter_acompanhadas().remover(token, servico_linha))
+
+
+@router.get("/v1/linhas/{servico_linha}/assinantes", tags=["operação"],
+            summary="Quantas pessoas acompanham a linha, por canal")
+def assinantes_da_linha(servico_linha: str):
+    """O painel do operador mostra isto ao lado do alerta: quem recebe o aviso se ele for aprovado."""
+    canais = {}
+    for a in obter_acompanhadas().assinaturas.assinantes(servico_linha):
+        canal = {"wa": "whatsapp", "web": "chat"}.get(a["usuario"].partition(":")[0], "pagina")
+        canais[canal] = canais.get(canal, 0) + 1
+    return {"servico": servico_linha, "total": sum(canais.values()), "por_canal": canais}
 
 
 @router.get("/minhas-linhas/{token}", response_class=HTMLResponse, include_in_schema=False)
 def pagina(token: str):
     _token_valido(token)
     return HTMLResponse(PAGINA.read_text(encoding="utf-8"))
+
+
+LOGO = Path(__file__).resolve().parent / "painel" / "logo.png"
+
+
+@router.get("/logo.png", include_in_schema=False)
+def logo():
+    return FileResponse(LOGO, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})

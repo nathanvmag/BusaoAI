@@ -179,6 +179,8 @@ function whatsapp(t) {
   return escapar(t)
     .replace(/```([\s\S]+?)```/g, "<code>$1</code>")
     .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?:;)]|$)/g, "$1<b>$2</b>")
+    // O link do mapa que o agente manda abre a página da pessoa, já na linha.
+    .replace(/(https?:\/\/[^\s<"']+)/g, '<a href="$1" target="_blank" rel="noopener">abrir o mapa</a>')
     .replace(/(^|[\s(])_([^_\n]+)_(?=[\s.,!?:;)]|$)/g, "$1<i>$2</i>")
     .replace(/(^|[\s(])~([^~\n]+)~(?=[\s.,!?:;)]|$)/g, "$1<s>$2</s>");
 }

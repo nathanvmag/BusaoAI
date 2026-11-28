@@ -45,7 +45,12 @@ def test_laco_executa_a_ferramenta_e_devolve_o_texto_final(ligado, monkeypatch):
     ])
     monkeypatch.setattr(agente, "_cliente", falso)
 
-    assert agente.responder("wa:1", "quantos 371 tem rodando?") == agente.Resposta("A *371* tem 26 ônibus rodando.")
+    resposta = agente.responder("wa:1", "quantos 371 tem rodando?")
+    # A resposta termina com o link do mapa da linha, montado pelo código e na página da própria pessoa.
+    texto, link = resposta.texto.split("\n🗺️ Veja o *371* no mapa ao vivo: ")
+    assert texto == "A *371* tem 26 ônibus rodando."
+    assert link.startswith("https://") and link.endswith("?linha=371") and "/minhas-linhas/" in link
+    assert not resposta.pedir_localizacao and resposta.fala is None and resposta.pinos is None
     segundo = falso.pedidos[1]["messages"]
     resultado = segundo[-1]["content"][0]
     assert resultado["tool_use_id"] == "t1" and '"total_em_circulacao": 26' in resultado["content"]
@@ -230,3 +235,17 @@ def test_planejar_viagem_traz_onibus_que_da_tempo_de_pegar_e_hora_de_chegada(mon
 def test_planejar_viagem_sem_ponto_perto_avisa():
     r = ferramentas.planejar_viagem(-23.5, -44.5, -22.9035, -43.1910)          # no meio do mar
     assert r["opcoes"] == [] and "ponto" in r["aviso"]
+
+
+def test_resposta_sem_linha_nao_leva_link_do_mapa(ligado, monkeypatch):
+    falso = ClienteFalso([NS(stop_reason="end_turn", content=[_texto("Só ajudo com ônibus do Rio.")])])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    assert agente.responder("wa:2", "qual a capital da França?").texto == "Só ajudo com ônibus do Rio."
+
+
+def test_link_do_mapa_e_o_mesmo_para_a_mesma_pessoa_e_nao_tem_o_telefone():
+    primeiro = agente._link_do_mapa("wa:5521999990000", "371")
+    assert primeiro == agente._link_do_mapa("wa:5521999990000", "371")
+    assert "5521999990000" not in primeiro
+    assert primeiro.split("?")[0] != agente._link_do_mapa("wa:5521888880000", "371").split("?")[0]
+    assert agente._link_do_mapa("wa:5521999990000", None) == ""

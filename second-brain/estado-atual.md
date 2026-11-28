@@ -63,3 +63,19 @@ Tudo abaixo está no `main`. São 295 testes passando.
 | `feat/previsao-api` | Igual ao `main` |
 | `feat/whatsapp-webhook` | Já incorporado |
 | `feat/whatsapp-agente` | Incorporado ao `main` às 13h40. A pasta daquela sessão ainda tem as mesmas mudanças sem commit |
+
+## Como as peças se ligam (16h25)
+
+A página do mapa, o agente do passageiro e o painel do operador usam os mesmos dados, no mesmo SQLite.
+
+| De | Para | O que acontece |
+| --- | --- | --- |
+| Conversa (WhatsApp ou `/chat`) | Página do mapa | Quando a pessoa pergunta de uma linha ou passa a acompanhá-la, a resposta termina com o link `/minhas-linhas/<token>?linha=371`. Quem monta o link é o código (`_link_do_mapa`), não o modelo. O token é aleatório e não contém o telefone |
+| Página do mapa | Conversa | Acompanhar ou remover uma linha na página grava nas mesmas assinaturas (`api/assinaturas.py`). O agente já responde com a lista nova |
+| Conversa | Relógio da página | A página consulta ônibus e previsões no relógio simulado da conversa (`em`), inclusive quando ele anda em 2x, 5x ou 10x. Sem conversa, vale o relógio do serviço |
+| Operador | Página do mapa | Aviso aceito ou ajustado aparece no mapa e na lista de quem acompanha a linha, em até 15 segundos |
+| Assinaturas | Operador | Cada alerta da fila mostra quantas pessoas acompanham a linha, por canal (`/v1/linhas/{linha}/assinantes`), e um atalho para ver a linha no mapa do passageiro |
+
+O link de demonstração é `/minhas-linhas/demo`. Ele é compartilhado por todos os visitantes e volta para as linhas 371 e 629 quando fica vazio.
+
+A página segue a identidade do painel do operador: paleta da Prefeitura, logo do Busão AÍ e o triângulo no canto. O `URL_PUBLICA` define o endereço que vai nos links; o padrão é o do deploy.

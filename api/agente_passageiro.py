@@ -327,6 +327,41 @@ def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
         saida["atualizacoes"] = "Sem ponto não há previsão de chegada automática. Se quiser, pergunte qual é o ponto."
 
 
+# Ferramentas em que a pessoa falou de UMA linha: a resposta leva o link do mapa dessa linha.
+_COM_LINHA = ("onibus_da_linha", "proximos_onibus")
+
+
+def _linha_da_chamada(nome: str, entrada: dict):
+    """A linha de que a chamada trata, como está no roteiro, ou None."""
+    if nome in _COM_LINHA:
+        pedida = entrada.get("linha")
+    elif nome == assinaturas.DEFINICAO["name"] and entrada.get("acao") == "adicionar":
+        linhas = entrada.get("linhas") or []
+        pedida = linhas[0] if isinstance(linhas, list) and linhas else None
+    else:
+        return None
+    try:
+        return assinaturas._normalizar_linha(pedida, assinaturas._linhas_conhecidas()) if pedida else None
+    except Exception:                       # sem as tabelas não há link, mas a resposta segue
+        return None
+
+
+def _link_do_mapa(conversa_id: str, linha) -> str:
+    """A última linha da resposta: o mapa ao vivo da linha, na página da própria pessoa.
+
+    Quem monta o link é o código, nunca o modelo. A página abre no relógio simulado desta conversa
+    e com as linhas que a pessoa acompanha.
+    """
+    if not linha:
+        return ""
+    try:
+        from . import minhas_linhas
+        return f"\n🗺️ Veja o *{linha}* no mapa ao vivo: {minhas_linhas.link_da_linha(conversa_id, linha)}"
+    except Exception:
+        log.exception("Não deu para montar o link do mapa")
+        return ""
+
+
 def _texto(conteudo) -> str:
     return "\n".join(b.text for b in conteudo if getattr(b, "type", None) == "text").strip()
 
@@ -555,6 +590,7 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
         pedir_local = False
         fala = None
         pinos = []
+        linha_do_mapa = None
         try:
             for _ in range(MAX_PASSOS):
                 resposta = _obter_cliente().beta.messages.create(
@@ -599,6 +635,8 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                             else ("Faltou a fala.", True)
                     else:
                         saida, erro = _executar(p.name, p.input or {})
+                    if not erro:
+                        linha_do_mapa = _linha_da_chamada(p.name, p.input or {}) or linha_do_mapa
                     chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
                     resultados.append({"type": "tool_result", "tool_use_id": p.id, "content": saida, "is_error": erro})
                 c.mensagens.append({"role": "user", "content": resultados})
@@ -611,4 +649,5 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
             del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
-        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala, pinos=pinos or None)
+        texto = texto[:LIMITE_WHATSAPP - 200] + _link_do_mapa(conversa_id, linha_do_mapa)
+        return Resposta(texto, pedir_local, fala, pinos=pinos or None)

@@ -131,6 +131,18 @@ class Avisos:
                 [usuario, limite]).fetchall()
         return [dict(l) for l in linhas]
 
+    def das_linhas(self, servicos: list, limite: int = 10) -> list:
+        """Os avisos aprovados de um conjunto de linhas, o mais recente primeiro. É o que a página do mapa mostra."""
+        servicos = [str(s) for s in servicos]
+        if not servicos:
+            return []
+        marcas = ", ".join("?" * len(servicos))
+        with self._con() as con:
+            linhas = con.execute(
+                f"select id_evento, servico, texto, publicado_real from avisos where servico in ({marcas}) "
+                f"order by publicado_real desc limit ?", [*servicos, limite]).fetchall()
+        return [dict(l) for l in linhas]
+
     def entregas(self, id_evento: str) -> list:
         """Para quem um aviso foi, por qual canal e como terminou."""
         with self._con() as con:

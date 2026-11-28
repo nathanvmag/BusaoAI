@@ -1,9 +1,11 @@
-"""Página "Minhas linhas": desenho das linhas no mapa, busca de linhas e o mock das linhas acompanhadas."""
+"""Página "Minhas linhas": desenho das linhas no mapa, busca de linhas e as linhas acompanhadas (as assinaturas reais)."""
 import pytest
 from fastapi.testclient import TestClient
 
-from api import config, minhas_linhas
+from api import agente_passageiro, config, minhas_linhas
 from api.app import app
+from api.assinaturas import Assinaturas
+from api.avisos import Avisos
 
 from .conftest import precisa
 
@@ -12,8 +14,14 @@ pytestmark = precisa(config.TABELAS["tracado_pontos"], config.TABELAS["tracado_v
 
 @pytest.fixture
 def cliente(monkeypatch):
-    monkeypatch.setattr(minhas_linhas, "acompanhadas", minhas_linhas.MockAcompanhadas())
-    return TestClient(app)
+    assinaturas = Assinaturas(":memory:")
+    acompanhadas = minhas_linhas.Acompanhadas(":memory:", assinaturas)
+    avisos = Avisos(":memory:", assinaturas)
+    monkeypatch.setattr(minhas_linhas, "obter_acompanhadas", lambda: acompanhadas)
+    monkeypatch.setattr(minhas_linhas, "obter_avisos", lambda: avisos)
+    cliente = TestClient(app)
+    cliente.acompanhadas, cliente.assinaturas, cliente.avisos = acompanhadas, assinaturas, avisos
+    return cliente
 
 
 def test_mapa_traz_desenho_e_pontos_com_coordenadas(cliente):
@@ -69,20 +77,20 @@ def test_busca_sem_resultado(cliente):
     assert cliente.get("/v1/linhas/busca", params={"q": "zzzz"}).json()["total"] == 0
 
 
-def test_mock_demo_comeca_com_duas_linhas(cliente):
+def test_demo_comeca_com_duas_linhas(cliente):
     r = cliente.get("/v1/minhas-linhas/demo").json()
     assert r["linhas"] == ["371", "629"]
     assert r["hora_local"] and r["em"]
 
 
-def test_mock_adiciona_lista_e_remove(cliente):
+def test_adiciona_lista_e_remove(cliente):
     assert cliente.put("/v1/minhas-linhas/abc123/006").json()["linhas"] == ["006"]
     assert cliente.put("/v1/minhas-linhas/abc123/006").json()["linhas"] == ["006"]
     assert cliente.get("/v1/minhas-linhas/abc123").json()["linhas"] == ["006"]
     assert cliente.delete("/v1/minhas-linhas/abc123/006").json()["linhas"] == []
 
 
-def test_mock_nao_aceita_linha_inexistente(cliente):
+def test_nao_aceita_linha_inexistente(cliente):
     assert cliente.put("/v1/minhas-linhas/demo/nao-existe").status_code == 404
     assert cliente.get("/v1/minhas-linhas/demo").json()["linhas"] == ["371", "629"]
 
@@ -96,3 +104,63 @@ def test_pagina_e_servida(cliente):
     r = cliente.get("/minhas-linhas/demo")
     assert r.status_code == 200
     assert "Minhas linhas" in r.text
+
+
+# ------------------------------------------------------------------ integração com as assinaturas, o chat e o operador
+
+def test_link_do_agente_abre_as_linhas_da_conversa(cliente):
+    cliente.assinaturas.adicionar("wa:5521999990000", "371")
+    link = minhas_linhas.link_da_linha("wa:5521999990000", "371")
+    assert link.startswith(config.URL_PUBLICA + "/minhas-linhas/") and link.endswith("?linha=371")
+    token = link.split("/minhas-linhas/")[1].split("?")[0]
+    assert "5521999990000" not in link                      # o telefone nunca vai no link
+    assert minhas_linhas.link_da_linha("wa:5521999990000", "629").split("/")[-1].startswith(token)
+    r = cliente.get(f"/v1/minhas-linhas/{token}").json()
+    assert r["linhas"] == ["371"] and r["canal"] == "wa"
+
+
+def test_acompanhar_na_pagina_vale_para_o_whatsapp(cliente):
+    token = cliente.acompanhadas.token_de("wa:5521999990000")
+    cliente.put(f"/v1/minhas-linhas/{token}/629")
+    assert [a["servico"] for a in cliente.assinaturas.listar("wa:5521999990000")] == ["629"]
+    assert cliente.assinaturas.assinantes("629") == [{"usuario": "wa:5521999990000", "stop_id": None}]
+    cliente.delete(f"/v1/minhas-linhas/{token}/629")
+    assert cliente.assinaturas.listar("wa:5521999990000") == []
+
+
+def test_pagina_mostra_o_aviso_que_o_operador_aprovou(cliente):
+    token = cliente.acompanhadas.token_de("web:abc")
+    cliente.put(f"/v1/minhas-linhas/{token}/371")
+    assert cliente.get(f"/v1/minhas-linhas/{token}").json()["avisos"] == []
+    cliente.avisos.publicar({"id_evento": "ev1", "servico": "371",
+                             "decisao": {"decisao_humana": "aceitou", "texto_final": "Intervalo maior na 371.", "operador": "ana"}})
+    cliente.avisos.publicar({"id_evento": "ev2", "servico": "006",
+                             "decisao": {"decisao_humana": "aceitou", "texto_final": "Outra linha.", "operador": "ana"}})
+    avisos = cliente.get(f"/v1/minhas-linhas/{token}").json()["avisos"]
+    assert avisos == [{"id_evento": "ev1", "servico": "371", "texto": "Intervalo maior na 371."}]
+
+
+def test_pagina_segue_o_relogio_simulado_da_conversa(cliente, monkeypatch):
+    token = cliente.acompanhadas.token_de("web:relogio")
+    do_servico = cliente.get(f"/v1/minhas-linhas/{token}").json()
+    assert do_servico["relogio"]["da_conversa"] is False
+    c = agente_passageiro._Conversa()
+    c.dia, c.em, c.fim = "2026-11-21", 1795270230.0, 1795280000.0
+    monkeypatch.setitem(agente_passageiro._conversas, "web:relogio", c)
+    r = cliente.get(f"/v1/minhas-linhas/{token}").json()
+    assert r["relogio"] == {"da_conversa": True, "andando": False, "velocidade": 1}
+    assert r["em"] == "2026-11-21T14:10:00Z"                 # no começo do minuto, como o agente consulta
+
+
+def test_operador_ve_quantas_pessoas_acompanham_a_linha(cliente):
+    cliente.assinaturas.adicionar("wa:5521999990000", "371")
+    cliente.assinaturas.adicionar("web:abc", "371")
+    cliente.put("/v1/minhas-linhas/qualquer1/371")
+    r = cliente.get("/v1/linhas/371/assinantes").json()
+    assert r == {"servico": "371", "total": 3, "por_canal": {"whatsapp": 1, "chat": 1, "pagina": 1}}
+    assert "5521999990000" not in str(r)
+
+
+def test_logo_e_servido(cliente):
+    r = cliente.get("/logo.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"

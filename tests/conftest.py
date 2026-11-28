@@ -89,3 +89,12 @@ def precisa(*caminhos):
     """Pula o teste quando os dados brutos da organização não estão na máquina."""
     faltando = [str(c) for c in caminhos if not Path(c).exists()]
     return pytest.mark.skipif(bool(faltando), reason="dados ausentes: " + ", ".join(faltando))
+
+
+@pytest.fixture(autouse=True)
+def _pagina_do_mapa_em_memoria(monkeypatch):
+    """Os links do mapa que o agente monta nos testes não gravam no SQLite de verdade."""
+    from api import minhas_linhas
+    from api.assinaturas import Assinaturas
+    acompanhadas = minhas_linhas.Acompanhadas(":memory:", Assinaturas(":memory:"))
+    monkeypatch.setattr(minhas_linhas, "obter_acompanhadas", lambda: acompanhadas)

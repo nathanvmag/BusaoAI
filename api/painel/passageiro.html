@@ -4,19 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Busão AÍ · Minhas linhas</title>
+<link rel="icon" type="image/png" href="/icone.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
+  /* Identidade: a mesma do painel do operador. Paleta do manual de marca da Prefeitura do Rio (2025)
+     com a marca Busão AÍ, fonte do sistema e só modo claro, para a demo ficar igual em qualquer aparelho. */
   :root {
-    --fundo: #f6f5f1; --cartao: #ffffff; --tinta: #1d1f1e; --suave: #5f6763; --linha: #e2e0d9;
-    --marca: #0b6b53; --marca-fundo: #e3f1ec; --alerta: #b45309; --alerta-fundo: #fdf1dc;
-    --perigo: #b42318; --neutro-fundo: #eeede8; --voce: #1a73e8;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --fundo: #131615; --cartao: #1c201f; --tinta: #ecefed; --suave: #9aa5a0; --linha: #2c3230;
-      --marca: #4fc3a1; --marca-fundo: #173730; --alerta: #f0a94a; --alerta-fundo: #3a2a10;
-      --perigo: #f08a80; --neutro-fundo: #262b29; --voce: #5ea0ff;
-    }
+    color-scheme: light;
+    --azul: #13335a; --azul-medio: #2a688f; --azul-claro: #42b9eb; --cinza: #eceded;
+    --fundo: var(--cinza); --cartao: #ffffff; --tinta: #182a40; --suave: #56677b; --linha: #d5dbe2;
+    --marca: var(--azul); --marca-fundo: #e3edf7; --alerta: #b45309; --alerta-fundo: #fdf1dc;
+    --perigo: #b42318; --perigo-fundo: #fde8e6; --neutro-fundo: #eef1f4; --voce: #1a73e8;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -35,18 +33,45 @@
     /* A moldura fica num elemento à parte, porque o clip-path do body cortaria a sombra. */
     html::before { content: ""; position: fixed; z-index: -1; pointer-events: none;
                    height: min(844px, calc(100vh - 48px)); aspect-ratio: 390 / 844; border-radius: 28px;
-                   box-shadow: 0 0 0 1px var(--linha), 0 0 0 9px #1d1f1e, 0 18px 50px rgba(0,0,0,.25); }
+                   box-shadow: 0 0 0 1px var(--linha), 0 0 0 9px var(--azul), 0 18px 50px rgba(19,51,90,.3); }
   }
   button, input { font: inherit; color: inherit; }
 
-  header { display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-           padding: .7rem 1rem; padding-top: max(.7rem, env(safe-area-inset-top));
-           background: var(--cartao); border-bottom: 1px solid var(--linha); }
-  h1 { margin: 0; font-size: 1.05rem; letter-spacing: .01em; }
-  h1 small { display: block; font-weight: 400; color: var(--suave); font-size: .8rem; }
-  .relogio { text-align: right; font-size: .78rem; color: var(--suave); line-height: 1.3; }
-  .relogio b { display: inline-block; color: var(--alerta); background: var(--alerta-fundo); padding: .05rem .45rem;
-               border-radius: 999px; font-weight: 600; font-size: .8rem; }
+  header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+           padding: .55rem 2.9rem .55rem .9rem; padding-top: max(.55rem, env(safe-area-inset-top));
+           background: var(--azul); color: #fff; }
+  /* Triângulo no canto, como nas peças da Prefeitura e no painel do operador. */
+  header::after { content: ""; position: absolute; top: 0; right: 0; width: 2.1rem; height: 2.1rem;
+                  background: var(--azul-claro); clip-path: polygon(0 0, 100% 0, 100% 100%); }
+  .marca { display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1; }
+  .marca > h1 { overflow: hidden; text-overflow: ellipsis; }
+  .marca img { height: 40px; width: auto; display: block; }
+  h1 { margin: 0; font-size: .88rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; min-width: 0; }
+  h1 small { display: block; font-weight: 400; color: #b8cde3; font-size: .74rem; text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+  .relogio { flex: none; text-align: right; font-size: .7rem; color: #b8cde3; line-height: 1.3; white-space: nowrap; }
+  .relogio #atualizado { font-size: .64rem; }
+  .relogio b { display: inline-block; color: var(--azul); background: var(--azul-claro); padding: .02rem .45rem;
+               border-radius: 999px; font-weight: 700; font-size: .82rem; font-variant-numeric: tabular-nums; }
+  .ao-vivo { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: #ff6b5e; margin-right: .3rem;
+             vertical-align: middle; animation: pulsar 1.2s ease-in-out infinite; }
+  .ao-vivo[hidden] { display: none; }
+  @keyframes pulsar { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .ao-vivo { animation: none; } }
+
+  /* Avisos aprovados pelo operador: ficam por cima do mapa, na base, e na lista das linhas. */
+  .avisos-mapa { position: absolute; left: .6rem; right: 3.6rem; bottom: 1.6rem; z-index: 998; display: grid; gap: .4rem; }
+  .aviso-operador { background: var(--alerta-fundo); color: var(--tinta); border: 1px solid #f0cf94; border-left: 4px solid var(--alerta);
+                    border-radius: 8px; padding: .5rem .65rem; font-size: .82rem; line-height: 1.35; box-shadow: 0 4px 14px rgba(19,51,90,.18); }
+  .aviso-operador b { color: var(--alerta); }
+  .aviso-operador small { display: block; color: var(--suave); font-size: .72rem; margin-top: .15rem; }
+  .painel .aviso-operador { box-shadow: none; margin-bottom: .7rem; }
+  /* Linha aberta pelo link do WhatsApp e ainda não acompanhada. */
+  .convite { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 998; display: flex; align-items: center; gap: .6rem;
+             background: var(--cartao); border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px;
+             padding: .5rem .65rem; font-size: .82rem; box-shadow: 0 4px 14px rgba(19,51,90,.18); }
+  .convite[hidden] { display: none; }
+  .convite span { flex: 1; min-width: 0; }
+  .convite .botao { background: var(--azul); color: #fff; }
 
   /* O mapa ocupa todo o espaço entre o topo e a barra de baixo. As telas de "Minhas linhas" e "Adicionar linha"
      abrem por cima dele, ocupando esse espaço inteiro, e fecham pelo botão "Mapa" ou tocando de novo na barra. */
@@ -57,7 +82,10 @@
   aside[hidden] { display: none; }
   .tela-topo { display: flex; align-items: center; justify-content: space-between; gap: .5rem;
                padding: .65rem 1rem; border-bottom: 1px solid var(--linha); }
-  .tela-topo h2 { margin: 0; font-size: 1rem; }
+  .tela-topo h2 { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--azul); font-weight: 800; }
+  /* Triângulo como ponto-final, igual aos títulos do painel do operador. */
+  .tela-topo h2::after { content: ""; display: inline-block; width: .5em; height: .5em; margin-left: .3em;
+                         background: var(--azul-claro); clip-path: polygon(100% 0, 100% 100%, 0 100%); }
   .fechar { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--linha); background: none;
             border-radius: 999px; padding: .3rem .75rem; cursor: pointer; font-size: .82rem; font-weight: 600; }
   .fechar:hover { border-color: var(--marca); color: var(--marca); }
@@ -70,9 +98,9 @@
                      padding: .5rem .25rem .55rem; background: none; border: 0; cursor: pointer;
                      color: var(--suave); font-size: .74rem; font-weight: 600; }
   nav.barra svg { width: 22px; height: 22px; }
-  nav.barra button[aria-pressed="true"] { color: var(--marca); }
+  nav.barra button[aria-pressed="true"] { color: var(--azul); box-shadow: inset 0 3px 0 var(--azul-claro); }
   .contador { position: absolute; top: .3rem; margin-left: 1.4rem; min-width: 1.1rem; height: 1.1rem; padding: 0 .3rem;
-              border-radius: 999px; background: var(--marca); color: #fff; font-size: .68rem; line-height: 1.1rem; }
+              border-radius: 999px; background: var(--azul-claro); color: var(--azul); font-weight: 800; font-size: .68rem; line-height: 1.1rem; }
   nav.barra .icone { position: relative; display: inline-flex; }
 
   .aviso-mapa { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 999; font-size: .8rem;
@@ -101,7 +129,8 @@
            margin-bottom: .8rem; }
   .aviso button { background: none; border: 0; color: var(--marca); font-weight: 600; cursor: pointer; padding: 0; }
 
-  .cartao { border: 1px solid var(--linha); border-radius: 10px; padding: .75rem .8rem; margin-bottom: .7rem; }
+  .cartao { border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px; padding: .75rem .8rem; margin-bottom: .7rem; }
+  .cartao .recebe { font-size: .76rem; color: var(--suave); margin-top: .45rem; }
   .cartao-topo { display: flex; align-items: center; gap: .55rem; }
   .selo { min-width: 2.6rem; padding: .1rem .45rem; border-radius: 6px; color: #fff; font-weight: 700; text-align: center; font-size: .9rem; }
   .cartao-topo .titulo { flex: 1; min-width: 0; }
@@ -131,7 +160,7 @@
   .resultado .num { font-weight: 700; min-width: 3.2rem; }
   .botao { border: 1px solid var(--marca); color: var(--marca); background: none; border-radius: 999px; padding: .25rem .7rem;
            cursor: pointer; font-size: .82rem; font-weight: 600; white-space: nowrap; }
-  .botao.ativo { background: var(--marca); color: #fff; }
+  .botao.ativo { background: var(--azul); color: #fff; }
 
   .acoes { display: flex; gap: .4rem; align-items: center; }
   .detalhes-btn { background: none; border: 1px solid var(--linha); border-radius: 999px; padding: .2rem .6rem; cursor: pointer;
@@ -171,9 +200,13 @@
 </head>
 <body>
 <header>
-  <h1>Busão AÍ <small>Minhas linhas</small></h1>
+  <div class="marca">
+    <img alt="Busão AÍ" width="52" height="40" src="/logo.png">
+    <h1>Minhas linhas<small id="origem">Mapa ao vivo</small></h1>
+  </div>
   <div class="relogio">
-    <div>Horário simulado <b id="hora">--:--</b></div>
+    <div>Horário simulado</div>
+    <div><span class="ao-vivo" id="andando" hidden></span><b id="hora">--:--</b></div>
     <div id="atualizado">carregando…</div>
   </div>
 </header>
@@ -181,6 +214,8 @@
 <div class="corpo">
   <div id="mapa" role="application" aria-label="Mapa das linhas acompanhadas"></div>
   <div class="aviso-mapa" id="aviso-mapa" hidden></div>
+  <div class="convite" id="convite" hidden></div>
+  <div class="avisos-mapa" id="avisos-mapa" aria-live="polite"></div>
   <aside id="tela" hidden>
     <div class="tela-topo">
       <h2 id="tela-titulo">Minhas linhas</h2>
@@ -190,6 +225,7 @@
       </button>
     </div>
     <section class="painel" id="aba-linhas">
+      <div id="avisos-lista"></div>
       <div class="aviso" id="aviso-local">Procurando sua localização…</div>
       <div id="cartoes"></div>
     </section>
@@ -197,7 +233,7 @@
       <div class="busca"><input id="busca" type="search" placeholder="Número da linha, bairro ou rua" autocomplete="off"></div>
       <div id="resultados"></div>
     </section>
-    <footer>Dados de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos com horário simulado (demonstração).</footer>
+    <footer>Dados de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos com horário simulado (demonstração). Os avisos só saem depois que uma pessoa da operação aprova.</footer>
     <section id="detalhe" hidden aria-label="Detalhes da linha">
       <div class="detalhe-topo">
         <button class="voltar" onclick="fecharDetalhes()" aria-label="Voltar para minhas linhas">←</button>
@@ -227,11 +263,16 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const TOKEN = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
-const CORES = ["#0b6b53", "#c2410c", "#1d4ed8", "#a21caf", "#b91c1c", "#0e7490", "#4d7c0f", "#7c3aed"];
-const ATUALIZAR_MS = 30000;
+// A primeira linha leva o azul da marca; as outras, cores que se distinguem dele no mapa.
+const CORES = ["#13335a", "#b45309", "#2a688f", "#b42318", "#0e7490", "#7c3aed", "#4d7c0f", "#a21caf"];
+const LINHA_DO_LINK = (new URLSearchParams(location.search).get("linha") || "").trim().toUpperCase();
+const ATUALIZAR_MS = 15000;
 
 const estado = {
-  linhas: [],          // linhas acompanhadas, na ordem
+  linhas: [],          // linhas no mapa: as acompanhadas e, se houver, a linha aberta pelo link
+  acompanhadas: [],    // só as que a pessoa acompanha (as que recebem aviso)
+  avisos: [],          // avisos aprovados pelo operador para essas linhas
+  foco: null,          // a linha aberta pelo link do WhatsApp (?linha=371)
   mapas: {},           // servico -> {tracados:[{shape_id,destino,desenho,pontos}]}
   camadas: {},         // servico -> L.layerGroup com traçado e pontos
   onibus: {},          // servico -> L.layerGroup com os ônibus
@@ -246,6 +287,8 @@ const estado = {
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cor = (servico) => CORES[Math.max(0, estado.linhas.indexOf(servico)) % CORES.length];
+// As consultas vão no relógio da pessoa: o da conversa dela no chat, quando existe; senão, o do serviço.
+const noRelogio = () => (estado.emIso ? `&em=${encodeURIComponent(estado.emIso)}` : "");
 
 async function api(caminho, opcoes = {}) {
   const r = await fetch(caminho, opcoes);
@@ -279,6 +322,7 @@ function textoMinutos(m) {
 
 // ---------------------------------------------------------------- mapa
 const mapa = L.map("mapa", { zoomControl: true, zoomSnap: 0.5 }).setView([-22.91, -43.3], 11);
+mapa.zoomControl.setPosition("topleft");
 // Mapa base do OpenStreetMap: sem chave. A CARTO passou a exigir chave de API.
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
@@ -389,8 +433,9 @@ mapa.on("moveend", redesenharOnibus);
 function enquadrar() {
   mapa.invalidateSize();
   const limites = L.latLngBounds([]);
-  for (const s of estado.linhas) for (const t of estado.mapas[s]?.tracados || []) t.desenho.forEach((p) => limites.extend(p));
-  if (estado.voce) limites.extend([estado.voce.lat, estado.voce.lon]);
+  const quais = estado.foco && estado.mapas[estado.foco] ? [estado.foco] : estado.linhas;
+  for (const s of quais) for (const t of estado.mapas[s]?.tracados || []) t.desenho.forEach((p) => limites.extend(p));
+  if (estado.voce && !estado.foco) limites.extend([estado.voce.lat, estado.voce.lon]);
   if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
 }
 
@@ -471,10 +516,15 @@ function voltarParaLocalizacao(servico) {
 // ---------------------------------------------------------------- dados
 async function carregarLinhas() {
   const r = await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}`);
-  $("#hora").textContent = r.hora_local;
-  estado.em = Date.parse(r.em);
-  estado.linhas = r.linhas;
+  aplicarRelogio(r);
+  estado.acompanhadas = r.linhas;
+  estado.avisos = r.avisos || [];
+  estado.pontos = r.pontos || {};
+  if (estado.foco === null) estado.foco = await linhaDoLink();
+  estado.linhas = estado.foco && !r.linhas.includes(estado.foco) ? [...r.linhas, estado.foco] : r.linhas;
   atualizarContador();
+  renderizarAvisos();
+  renderizarConvite();
   for (const s of Object.keys(estado.camadas)) {
     if (!estado.linhas.includes(s)) {
       estado.camadas[s].remove(); delete estado.camadas[s];
@@ -487,6 +537,7 @@ async function carregarLinhas() {
     if (!estado.mapas[s]) estado.mapas[s] = await api(`/v1/linhas/${encodeURIComponent(s)}/mapa`);
   }));
   estado.linhas.forEach(desenharLinha);
+  pontosDaConversa();
   recalcularReferencias();
   desenharReferencias();
   if (!estado.enquadrado && estado.linhas.length) { enquadrar(); estado.enquadrado = true; }
@@ -497,9 +548,54 @@ async function carregarLinhas() {
 
 async function atualizarOnibus() {
   await Promise.all(estado.linhas.map(async (s) => {
-    try { desenharOnibus(s, await api(`/v1/veiculos?servico=${encodeURIComponent(s)}`)); } catch (e) { console.warn(e); }
+    try { desenharOnibus(s, await api(`/v1/veiculos?servico=${encodeURIComponent(s)}${noRelogio()}`)); } catch (e) { console.warn(e); }
   }));
   $("#atualizado").textContent = "atualizado agora";
+}
+
+// O relógio é o da conversa da pessoa (chat ou WhatsApp). Quando ela acompanha uma linha num ponto, ele anda.
+function aplicarRelogio(r) {
+  estado.emIso = r.em;
+  estado.em = Date.parse(r.em);
+  $("#hora").textContent = r.hora_local;
+  $("#andando").hidden = !r.relogio?.andando;
+  const origem = { wa: "Do seu WhatsApp", web: "Do seu chat" }[r.canal] || "Mapa ao vivo";
+  $("#origem").textContent = r.relogio?.andando ? `${origem} · ${r.relogio.velocidade}x` : origem;
+}
+
+// A linha que veio no link (?linha=371): vale se existir. Devolve "" quando não há ou não existe.
+async function linhaDoLink() {
+  if (!LINHA_DO_LINK) return "";
+  for (const s of [LINHA_DO_LINK, LINHA_DO_LINK.padStart(3, "0")]) {
+    try { estado.mapas[s] = estado.mapas[s] || await api(`/v1/linhas/${encodeURIComponent(s)}/mapa`); return s; } catch (e) { /* tenta a próxima grafia */ }
+  }
+  return "";
+}
+
+// O ponto que a pessoa escolheu ao acompanhar a linha no chat vira o ponto de referência aqui.
+function pontosDaConversa() {
+  for (const [s, stopId] of Object.entries(estado.pontos || {})) {
+    if (estado.referencia[s]?.escolhido) continue;
+    const p = pontosDaLinha(s).find((x) => x.stop_id === stopId);
+    if (p) estado.referencia[s] = { ponto: p, escolhido: true, distancia_m: estado.voce ? distanciaM(estado.voce, p) : null };
+  }
+}
+
+function renderizarAvisos() {
+  const html = estado.avisos.map((a) => `<div class="aviso-operador" role="status"><b>Aviso da linha ${esc(a.servico)}</b><br>${esc(a.texto)}
+    <small>Aprovado pela operação antes de chegar a você.</small></div>`).join("");
+  $("#avisos-lista").innerHTML = html;
+  $("#avisos-mapa").innerHTML = estado.avisos.slice(0, 2).map((a) =>
+    `<div class="aviso-operador" role="status"><b>Aviso da linha ${esc(a.servico)}</b><br>${esc(a.texto)}</div>`).join("");
+}
+
+function renderizarConvite() {
+  const s = estado.foco;
+  const caixa = $("#convite");
+  if (!s || estado.acompanhadas.includes(s)) { caixa.hidden = true; return; }
+  caixa.hidden = false;
+  caixa.innerHTML = `<span>Você está vendo a linha <b>${esc(s)}</b>. Acompanhe para receber os avisos dela.</span>
+    <button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button>`;
 }
 
 async function atualizarChegadas(servicos) {
@@ -507,7 +603,7 @@ async function atualizarChegadas(servicos) {
     const ref = estado.referencia[s];
     if (!ref) { delete estado.chegadas[s]; return; }
     try {
-      estado.chegadas[s] = await api(`/v1/pontos/${encodeURIComponent(ref.ponto.stop_id)}/previsoes?servico=${encodeURIComponent(s)}&limite=3`);
+      estado.chegadas[s] = await api(`/v1/pontos/${encodeURIComponent(ref.ponto.stop_id)}/previsoes?servico=${encodeURIComponent(s)}&limite=3${noRelogio()}`);
       estado.em = Date.parse(estado.chegadas[s].em);
     } catch (e) { estado.chegadas[s] = { erro: true }; }
   }));
@@ -546,10 +642,13 @@ function renderizarCartoes() {
         <div class="titulo"></div>
         <div class="acoes">
           <button class="detalhes-btn" onclick="abrirDetalhes('${esc(s)}')" aria-label="Ver todos os pontos da linha ${esc(s)}">Detalhes</button>
-          <button class="remover" onclick="remover('${esc(s)}')" aria-label="Deixar de acompanhar a linha ${esc(s)}">Remover</button>
+          ${estado.acompanhadas.includes(s)
+            ? `<button class="remover" onclick="remover('${esc(s)}')" aria-label="Deixar de acompanhar a linha ${esc(s)}">Remover</button>`
+            : `<button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button>`}
         </div>
       </div>
-      <div class="sentidos-linha">${esc(sentidos.join(" ↔ ") || "Linha " + s)}</div>${ponto}${lista}</div>`;
+      <div class="sentidos-linha">${esc(sentidos.join(" ↔ ") || "Linha " + s)}</div>${ponto}${lista}
+      <div class="recebe">${estado.acompanhadas.includes(s) ? "Você recebe os avisos desta linha aqui e na conversa." : "Aberta pelo link. Acompanhe para receber os avisos."}</div></div>`;
   }).join("");
 }
 
@@ -627,7 +726,7 @@ function escolherDoDetalhe(i) {
   escolherPonto(d.servico, p);
 }
 
-// ---------------------------------------------------------------- adicionar e remover (mock no servidor)
+// ---------------------------------------------------------------- adicionar e remover (as assinaturas da conversa)
 let ultimaBusca = { q: null, linhas: [] };
 let atraso = null;
 
@@ -643,7 +742,7 @@ function renderizarResultados() {
   if (!ultimaBusca.linhas.length) { caixa.innerHTML = `<div class="vazio">Nenhuma linha encontrada.</div>`; return; }
   const mais = ultimaBusca.total > ultimaBusca.linhas.length ? `<div class="sub">Mostrando ${ultimaBusca.linhas.length} de ${ultimaBusca.total}. Refine a busca.</div>` : "";
   caixa.innerHTML = ultimaBusca.linhas.map((l) => {
-    const ativa = estado.linhas.includes(l.servico);
+    const ativa = estado.acompanhadas.includes(l.servico);
     return `<div class="resultado">
       <span class="num">${esc(l.servico)}</span>
       <div class="info"><div>${esc(l.sentidos.join(" ↔ "))}</div>${l.passa_por.length ? `<small>passa por ${esc(l.passa_por.join(" · "))}</small>` : ""}</div>
@@ -659,6 +758,7 @@ async function adicionar(servico) {
 }
 
 async function remover(servico) {
+  if (estado.foco === servico) estado.foco = "";
   await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}/${encodeURIComponent(servico)}`, { method: "DELETE" });
   await carregarLinhas();
 }
@@ -700,8 +800,8 @@ $("#icone-barra").outerHTML = iconeOnibus("currentColor", "");
 
 function atualizarContador() {
   const c = $("#contador");
-  c.hidden = !estado.linhas.length;
-  c.textContent = estado.linhas.length;
+  c.hidden = !estado.acompanhadas.length;
+  c.textContent = estado.acompanhadas.length;
 }
 
 // ---------------------------------------------------------------- localização em tempo real
@@ -710,7 +810,7 @@ function semLocalizacao(motivo) {
   $("#aviso-local").innerHTML = texto;
   const aviso = $("#aviso-mapa");
   aviso.innerHTML = texto;
-  aviso.hidden = false;
+  aviso.hidden = Boolean(LINHA_DO_LINK);     // com a linha do link aberta, o convite para acompanhar ocupa esse lugar
   setTimeout(() => { aviso.hidden = true; }, 8000);
 }
 
@@ -793,7 +893,18 @@ carregarLinhas().catch((e) => {
   $("#cartoes").innerHTML = `<div class="vazio">Não foi possível abrir suas linhas. Confira o link que você recebeu no WhatsApp.</div>`;
   $("#atualizado").textContent = "sem conexão";
 });
-setInterval(() => { atualizarOnibus(); atualizarChegadas(estado.linhas); }, ATUALIZAR_MS);
+// A cada ciclo a página confere o relógio, as linhas (a pessoa pode ter mudado no WhatsApp) e os avisos novos.
+setInterval(async () => {
+  try {
+    const r = await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}`);
+    const mudou = r.linhas.join() !== estado.acompanhadas.join();
+    if (mudou) { await carregarLinhas(); return; }
+    aplicarRelogio(r);
+    estado.avisos = r.avisos || [];
+    renderizarAvisos();
+  } catch (e) { console.warn(e); }
+  atualizarOnibus(); atualizarChegadas(estado.linhas);
+}, ATUALIZAR_MS);
 </script>
 </body>
 </html>
