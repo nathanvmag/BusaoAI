@@ -64,6 +64,7 @@ Regras:
 - Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
 - Para o destino, um bairro basta: procure pontos perto do centro dele.
 - Se faltar a linha ou o destino, pergunte de forma curta.
+- Uma mensagem pode começar com "[aviso que você mandou antes: ...]". É um aviso que o operador aprovou e a pessoa já recebeu. Use-o se ela perguntar sobre a linha, sem repetir o aviso inteiro.
 - Só diga que a pessoa acompanha, deixou de acompanhar ou não acompanha uma linha depois que gerenciar_assinaturas confirmou. Linha que a ferramenta disse que não existe: diga isso e ofereça buscar_linhas.
 - Ainda não existe: rotas com baldeação. Diga que estão a caminho.
 - Assunto fora de ônibus no Rio: diga com gentileza, numa linha, que só ajuda com ônibus, e dê um exemplo do que dá para perguntar.
@@ -141,6 +142,7 @@ class _Conversa:
         self.ultima = 0.0
         self.respostas = []          # instantes das respostas, para o teto por hora
         self.transcricao = []        # o que a pessoa viu, para a tela /chat (não volta ao modelo)
+        self.avisos = []             # avisos recebidos desde a última mensagem, para o modelo saber deles
         self.trava = threading.Lock()
 
 
@@ -209,6 +211,23 @@ def responder(conversa_id: str, mensagem: str) -> Resposta:
     return resposta
 
 
+def anotar_aviso(conversa_id: str, texto: str) -> None:
+    """Um aviso aprovado pelo operador entra na conversa: aparece na tela e o modelo fica sabendo dele."""
+    c = _conversa(conversa_id)
+    with _trava_global:
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "aviso": True})
+        del c.transcricao[:-MAX_TRANSCRICAO]
+        c.avisos = (c.avisos + [texto])[-5:]
+
+
+def _com_avisos(c: _Conversa, mensagem: str) -> str:
+    with _trava_global:
+        avisos, c.avisos = c.avisos, []
+    if not avisos:
+        return mensagem
+    return "".join(f"[aviso que você mandou antes: {a}]\n" for a in avisos) + mensagem
+
+
 def conversas() -> list[dict]:
     """As conversas desde que o servidor subiu, a mais recente primeiro."""
     with _trava_global:
@@ -232,7 +251,7 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
         c.respostas.append(agora)
 
         inicio = len(c.mensagens)
-        c.mensagens.append({"role": "user", "content": mensagem[:2000]})
+        c.mensagens.append({"role": "user", "content": _com_avisos(c, mensagem[:2000])})
         chamadas = []
         pedir_local = False
         try:

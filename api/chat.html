@@ -39,6 +39,8 @@
   .bolha { max-width: 66%; padding: 6px 9px 4px; border-radius: 8px; background: var(--branco);
            box-shadow: 0 1px .5px rgba(11,20,26,.13); white-space: pre-wrap; word-wrap: break-word; }
   .pessoa .bolha { background: var(--verde-claro); }
+  .bolha.aviso { background: #fff4e5; border-left: 3px solid #e67e22; }
+  .bolha.aviso .meta { color: #b9661a; }
   .meta { display: block; text-align: right; font-size: 11px; color: var(--suave); margin-top: 2px; }
   .meta .longo { color: #c0392b; font-weight: 600; }
   .botao-loc { display: block; width: 100%; margin-top: 6px; padding: 8px 0 4px; border: 0; border-top: 1px solid #e9edef;
@@ -93,7 +95,7 @@ const LUGARES = {
   "Tijuca (Saens Peña)": [-22.9246, -43.2325],
   "Centro (Carioca)": [-22.9068, -43.1786],
 };
-const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Como vou para a Central do Brasil?",
+const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Acompanha o 371 pra mim", "Como vou para a Central do Brasil?",
                  "De Copacabana para o Centro", "Onde estão os ônibus do 474?", "Me conta uma piada"];
 
 let conversas = [], atual = localStorage.getItem("busao-conversa"), pendente = null;
@@ -152,9 +154,10 @@ function desenharChat() {
     const loc = m.texto.match(/^\[localização (-?[\d.]+),(-?[\d.]+)\]$/);
     const corpo = loc ? `<span class="local">📍 Localização enviada (${(+loc[1]).toFixed(4)}, ${(+loc[2]).toFixed(4)})</span>` : whatsapp(m.texto);
     const linhas = m.texto.split("\n").filter((l) => l.trim()).length;
-    const meta = m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
+    const meta = m.aviso ? `aviso aprovado pelo operador · ${hora(m.em)}`
+               : m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
     const botao = m.botao_localizacao ? `<button class="botao-loc" ${sim && i === ultimaBusao ? "" : "disabled"}>📍 Enviar localização</button>` : "";
-    return `<div class="linha ${m.de}"><div class="bolha">${corpo}${botao}<span class="meta">${meta}</span></div></div>`;
+    return `<div class="linha ${m.de}"><div class="bolha${m.aviso ? " aviso" : ""}">${corpo}${botao}<span class="meta">${meta}</span></div></div>`;
   }).join("") || '<div class="vazio">Mande uma mensagem ou toque num atalho abaixo.</div>';
   const chat = $("chat"), noFim = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   if (chat.dataset.html !== html) { chat.innerHTML = html; chat.dataset.html = html; if (noFim || pendente) chat.scrollTop = chat.scrollHeight; }
