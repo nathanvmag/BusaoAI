@@ -27,9 +27,15 @@
          font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
          display: flex; flex-direction: column; position: relative; overflow: hidden; }
   @media (min-width: 481px) {
-    html { display: flex; align-items: center; justify-content: center; }
+    /* O overflow do html precisa ser diferente de visible; senão o navegador repassa o overflow do body para a
+       janela e o body não recorta os próprios cantos. O clip-path garante o recorte também do mapa. */
+    html { display: flex; align-items: center; justify-content: center; overflow: hidden; }
     body { height: min(844px, calc(100vh - 48px)); width: auto; aspect-ratio: 390 / 844; flex: none;
-           border-radius: 28px; box-shadow: 0 0 0 1px var(--linha), 0 0 0 9px #1d1f1e, 0 18px 50px rgba(0,0,0,.25); }
+           border-radius: 28px; clip-path: inset(0 round 28px); isolation: isolate; }
+    /* A moldura fica num elemento à parte, porque o clip-path do body cortaria a sombra. */
+    html::before { content: ""; position: fixed; z-index: -1; pointer-events: none;
+                   height: min(844px, calc(100vh - 48px)); aspect-ratio: 390 / 844; border-radius: 28px;
+                   box-shadow: 0 0 0 1px var(--linha), 0 0 0 9px #1d1f1e, 0 18px 50px rgba(0,0,0,.25); }
   }
   button, input { font: inherit; color: inherit; }
 
@@ -73,6 +79,13 @@
                 background: var(--cartao); color: var(--tinta); border: 1px solid var(--linha); border-radius: 10px;
                 padding: .45rem .65rem; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
   .aviso-mapa[hidden] { display: none; }
+  .botao-local { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; cursor: pointer;
+                 background: #fff; color: #5f6763; border: 2px solid rgba(0,0,0,.2); background-clip: padding-box; }
+  .botao-local svg { width: 22px; height: 22px; }
+  .botao-local[data-estado="ativo"] { color: #1a73e8; }
+  .botao-local[data-estado="procurando"] svg { animation: piscar 1.2s ease-in-out infinite; }
+  .botao-local[data-estado="negado"] { color: #b42318; }
+  @keyframes piscar { 50% { opacity: .3; } }
   .leaflet-popup-content:has(.balao) { margin: .5rem .65rem; }
   .balao { font-size: .78rem; line-height: 1.3; width: 180px; }
   .balao li > span { flex: 1; min-width: 0; }
@@ -701,25 +714,78 @@ function semLocalizacao(motivo) {
   setTimeout(() => { aviso.hidden = true; }, 8000);
 }
 
-if ("geolocation" in navigator) {
-  navigator.geolocation.watchPosition((pos) => {
-    const primeira = !estado.voce;
-    estado.voce = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-    const icone = L.divIcon({ className: "", html: '<div class="voce"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    if (!marcadorVoce) marcadorVoce = L.marker([estado.voce.lat, estado.voce.lon], { icon: icone, zIndexOffset: 1000 }).bindTooltip("Você").addTo(mapa);
-    else marcadorVoce.setLatLng([estado.voce.lat, estado.voce.lon]);
-    $("#aviso-local").innerHTML = `Usando sua localização em tempo real. Toque em outro ponto no mapa para planejar outra viagem.`;
-    $("#aviso-mapa").hidden = true;
-    const mudaram = recalcularReferencias();
-    desenharReferencias();
-    if (primeira) enquadrar();
-    if (mudaram.length) atualizarChegadas(mudaram); else renderizarCartoes();
-  }, (erro) => {
-    semLocalizacao(erro.code === 1 ? "Sem permissão para usar sua localização." : "Não foi possível pegar sua localização.");
-  }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
-} else {
-  semLocalizacao("Este navegador não informa a localização.");
+// A localização em tempo real é acompanhada com watchPosition: cada vez que a pessoa anda, o ponto mais perto de
+// cada linha e a previsão são recalculados. O botão ◎ no mapa pede a permissão de novo (alguns navegadores, como o
+// Safari do iPhone, só mostram o pedido depois de um toque) e, com a localização já ativa, centraliza o mapa em você.
+let observador = null;
+let circuloPrecisao = null;
+
+function aoMudarDeLugar(pos) {
+  const primeira = !estado.voce;
+  estado.voce = { lat: pos.coords.latitude, lon: pos.coords.longitude, precisao_m: pos.coords.accuracy };
+  const onde = [estado.voce.lat, estado.voce.lon];
+  const icone = L.divIcon({ className: "", html: '<div class="voce"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+  if (!marcadorVoce) marcadorVoce = L.marker(onde, { icon: icone, zIndexOffset: 1000 }).bindTooltip("Você").addTo(mapa);
+  else marcadorVoce.setLatLng(onde);
+  if (!circuloPrecisao) circuloPrecisao = L.circle(onde, { radius: pos.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: .08, interactive: false }).addTo(mapa);
+  else circuloPrecisao.setLatLng(onde).setRadius(pos.coords.accuracy);
+  $("#aviso-local").innerHTML = `Usando sua localização em tempo real. Toque em outro ponto no mapa para planejar outra viagem.`;
+  $("#aviso-mapa").hidden = true;
+  botaoLocal.estado("ativo");
+  const mudaram = recalcularReferencias();
+  desenharReferencias();
+  if (primeira) enquadrar();
+  if (mudaram.length) atualizarChegadas(mudaram); else renderizarCartoes();
+  if (estado.detalhe) renderizarDetalhes();
 }
+
+function aoFalharLocalizacao(erro) {
+  if (erro.code === 1) {
+    botaoLocal.estado("negado");
+    pararDeObservar();
+    semLocalizacao("Sem permissão para usar sua localização. Libere a localização para este site no navegador e toque em ◎ no mapa.");
+  } else if (!estado.voce) {
+    // Sinal fraco ou demora: o watchPosition continua tentando sozinho.
+    botaoLocal.estado("procurando");
+    semLocalizacao("Ainda procurando sua localização…");
+  }
+}
+
+function pararDeObservar() {
+  if (observador !== null) navigator.geolocation.clearWatch(observador);
+  observador = null;
+}
+
+function acompanharLocalizacao() {
+  if (!("geolocation" in navigator)) { semLocalizacao("Este navegador não informa a localização."); return; }
+  if (!window.isSecureContext) { semLocalizacao("A localização só funciona pelo link com https."); return; }
+  pararDeObservar();
+  botaoLocal.estado("procurando");
+  observador = navigator.geolocation.watchPosition(aoMudarDeLugar, aoFalharLocalizacao,
+    { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+
+const BotaoLocal = L.Control.extend({
+  options: { position: "bottomright" },
+  onAdd() {
+    const b = L.DomUtil.create("button", "botao-local");
+    b.type = "button";
+    b.title = "Minha localização";
+    b.setAttribute("aria-label", "Minha localização");
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>`;
+    L.DomEvent.disableClickPropagation(b);
+    L.DomEvent.on(b, "click", () => {
+      if (estado.voce) mapa.setView([estado.voce.lat, estado.voce.lon], Math.max(mapa.getZoom(), 16));
+      else acompanharLocalizacao();
+    });
+    this._botao = b;
+    return b;
+  },
+  estado(nome) { if (this._botao) this._botao.dataset.estado = nome; },
+});
+const botaoLocal = new BotaoLocal().addTo(mapa);
+acompanharLocalizacao();
 
 // ---------------------------------------------------------------- início
 carregarLinhas().catch((e) => {
