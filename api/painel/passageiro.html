@@ -487,6 +487,7 @@ function pontoDoTracadoAVista(servico, limites, centro) {
 }
 
 function redesenharOnibus() {
+  if (estado.semDesenho) return;      // um ciclo está buscando posição e previsão: desenha quando as duas chegarem
   for (const s of Object.keys(estado.onibus)) { estado.onibus[s].remove(); delete estado.onibus[s]; }
   const limites = mapa.getBounds();
   const centro = mapa.getCenter();
@@ -658,7 +659,7 @@ async function atualizarOnibus() {
   await Promise.all(estado.linhas.map(async (s) => {
     try { desenharOnibus(s, await api(`/v1/veiculos?servico=${encodeURIComponent(s)}${noRelogio()}`)); } catch (e) { console.warn(e); }
   }));
-  $("#atualizado").textContent = "atualizado agora";
+  $("#atualizado").textContent = `posições das ${$("#hora").textContent}`;
 }
 
 // O relógio é o da conversa da pessoa (chat ou WhatsApp). Quando ela acompanha uma linha num ponto, ele anda.
@@ -667,6 +668,8 @@ function aplicarRelogio(r) {
   estado.em = Date.parse(r.em);
   $("#hora").textContent = r.hora_local;
   $("#andando").hidden = !r.relogio?.andando;
+  estado.andando = Boolean(r.relogio?.andando);
+  estado.velocidade = r.relogio?.velocidade || 1;
   const origem = { wa: "Do seu WhatsApp", web: "Do seu chat" }[r.canal] || "Mapa ao vivo";
   $("#origem").textContent = r.relogio?.andando ? `${origem} · ${r.relogio.velocidade}x` : origem;
 }
@@ -1018,17 +1021,36 @@ carregarLinhas().catch((e) => {
   $("#atualizado").textContent = "sem conexão";
 });
 // A cada ciclo a página confere o relógio, as linhas (a pessoa pode ter mudado no WhatsApp) e os avisos novos.
-setInterval(async () => {
+// Posição e previsão são buscadas juntas e desenhadas de uma vez, para o ônibus nunca aparecer num lugar novo
+// com os minutos do instante anterior. Com o relógio andando, o ciclo acelera junto com a velocidade dele.
+function esperaDoCiclo() {
+  return estado.andando ? Math.max(4000, Math.round(20000 / (estado.velocidade || 1))) : ATUALIZAR_MS;
+}
+
+async function ciclo() {
   try {
     const r = await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}`);
-    const mudou = r.linhas.join() !== estado.acompanhadas.join();
-    if (mudou) { await carregarLinhas(); return; }
-    aplicarRelogio(r);
-    estado.avisos = r.avisos || [];
-    renderizarAvisos();
-  } catch (e) { console.warn(e); }
-  atualizarOnibus(); atualizarChegadas(estado.linhas);
-}, ATUALIZAR_MS);
+    if (r.linhas.join() !== estado.acompanhadas.join()) {
+      await carregarLinhas();
+    } else {
+      const mudouOMinuto = r.em !== estado.emIso;
+      aplicarRelogio(r);
+      estado.avisos = r.avisos || [];
+      renderizarAvisos();
+      if (mudouOMinuto || !estado.desenhadoEm) {
+        estado.semDesenho = true;
+        try { await Promise.all([atualizarOnibus(), atualizarChegadas(estado.linhas)]); }
+        finally { estado.semDesenho = false; }
+        estado.desenhadoEm = estado.emIso;
+        redesenharOnibus();
+        renderizarCartoes();
+        if (estado.detalhe) renderizarDetalhes();
+      }
+    }
+  } catch (e) { console.warn(e); $("#atualizado").textContent = "sem conexão, tentando de novo"; }
+  setTimeout(ciclo, esperaDoCiclo());
+}
+setTimeout(ciclo, esperaDoCiclo());
 </script>
 </body>
 </html>
