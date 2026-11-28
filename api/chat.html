@@ -39,6 +39,23 @@
   .bolha { max-width: 66%; padding: 6px 9px 4px; border-radius: 8px; background: var(--branco);
            box-shadow: 0 1px .5px rgba(11,20,26,.13); white-space: pre-wrap; word-wrap: break-word; }
   .pessoa .bolha { background: var(--verde-claro); }
+  .escolha-dia { max-width: 440px; margin: 10vh auto 0; background: var(--branco); border-radius: 10px; padding: 18px 18px 10px;
+                 box-shadow: 0 1px .5px rgba(11,20,26,.13); }
+  .escolha-dia h2 { font-size: 16px; margin: 0 0 4px; }
+  .escolha-dia p { color: var(--suave); font-size: 13px; margin: 0 0 12px; }
+  .escolha-dia button { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 10px 12px; border: 1px solid #d1d7db;
+                        border-radius: 8px; background: #fff; cursor: pointer; font-size: 14px; color: var(--texto); }
+  .escolha-dia button:hover { background: #f5f6f6; border-color: var(--verde); }
+  .escolha-dia button small { display: block; color: var(--suave); font-size: 12px; margin-top: 2px; }
+  #trocar { border: 0; background: none; color: var(--azul); cursor: pointer; font-size: 12px; padding: 0 0 0 6px; }
+  #relogio { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--suave); }
+  #relogio b { font-size: 15px; color: var(--texto); font-variant-numeric: tabular-nums; }
+  #relogio button { border: 1px solid #d1d7db; background: #fff; border-radius: 12px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  #relogio button.ativa { background: var(--verde); border-color: var(--verde); color: #fff; }
+  .bolha.atualizacao { background: #eef6ff; border-left: 3px solid #3b82c4; }
+  .bolha.atualizacao .meta { color: #3b6ea0; }
+  .bolha.aviso { background: #fff4e5; border-left: 3px solid #e67e22; }
+  .bolha.aviso .meta { color: #b9661a; }
   .meta { display: block; text-align: right; font-size: 11px; color: var(--suave); margin-top: 2px; }
   .meta .longo { color: #c0392b; font-weight: 600; }
   .botao-loc { display: block; width: 100%; margin-top: 6px; padding: 8px 0 4px; border: 0; border-top: 1px solid #e9edef;
@@ -75,7 +92,8 @@
 <main>
   <header>
     <div class="avatar">🚌</div>
-    <div><b id="titulo">Busão AÍ</b><small id="subtitulo">escolha uma conversa</small></div>
+    <div><b id="titulo">Busão AÍ</b><small id="subtitulo">escolha uma conversa</small><button id="trocar" hidden>trocar o dia</button></div>
+    <div id="relogio" hidden></div>
   </header>
   <div id="chat"><div class="vazio">Escolha uma conversa à esquerda ou comece uma no simulador.</div></div>
   <footer>
@@ -95,11 +113,59 @@ const LUGARES = {
   "Tijuca (Saens Peña)": [-22.9246, -43.2325],
   "Centro (Carioca)": [-22.9068, -43.1786],
 };
-const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Como vou para a Central do Brasil?",
+const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Acompanha o 371 pra mim", "Como vou para a Central do Brasil?",
                  "De Copacabana para o Centro", "Onde estão os ônibus do 474?", "Me responde em áudio: quando passa o 371 no Maracanã?", "Me conta uma piada"];
 
 let conversas = [], atual = localStorage.getItem("busao-conversa"), pendente = null;
+let DIAS = [], relogioPadrao = null;
 const $ = (id) => document.getElementById(id);
+
+// O sábado do replay de cada conversa do simulador. O servidor também guarda, e ele vale mais.
+function diaDe(id) {
+  const c = conversas.find((x) => x.id === id);
+  return (c && c.dia) || localStorage.getItem("busao-dia:" + id);
+}
+function infoDia(dia) { return DIAS.find((d) => d.dia === dia); }
+function rotuloDia(d) { return `${d.semana}, ${d.data}`; }
+function relogioDe(id) { const c = conversas.find((x) => x.id === id); return c && c.relogio; }
+function horaSimulada(id) {
+  const r = relogioDe(id), d = infoDia(diaDe(id));
+  return r ? r.hora : d ? d.comeca : null;
+}
+function desenharRelogio() {
+  const el = $("relogio"), r = relogioDe(atual), hora = simulador(atual) && horaSimulada(atual);
+  el.hidden = !hora;
+  if (!hora) return;
+  const vel = r ? r.velocidade : 1;
+  const estado = r && r.acabou ? "fim do replay" : r && r.andando ? "▶ andando" : "⏸ parado até acompanhar uma linha num ponto";
+  const html = `<span>🕐 <b>${hora}</b> · ${estado}</span>` +
+    [1, 2, 5, 10].map((v) => `<button type="button" data-v="${v}" class="${v === vel ? "ativa" : ""}">${v}x</button>`).join("");
+  if (el.dataset.html === html) return;
+  el.innerHTML = html; el.dataset.html = html;
+  el.querySelectorAll("button").forEach((b) => b.onclick = async () => {
+    await fetch("/v1/agente/relogio", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessao: atual.slice(4), velocidade: +b.dataset.v }) });
+    carregar();
+  });
+}
+function atualizarReplay() {
+  const d = simulador(atual) && infoDia(diaDe(atual));
+  const texto = d ? `${rotuloDia(d)}, ${horaSimulada(atual)}` : relogioPadrao;
+  if (texto) $("replay").textContent = `Demonstração em replay: o horário simulado é ${texto} (Rio).`;
+}
+function escolherDia(dia) {
+  localStorage.setItem("busao-dia:" + atual, dia);
+  $("chat").dataset.html = ""; desenharChat(); $("msg").focus();
+}
+function desenharEscolhaDia() {
+  const botoes = DIAS.map((d) => `<button type="button" data-dia="${d.dia}"><b>${rotuloDia(d)}</b>
+    <small>GPS das ${d.de} às ${d.ate} · começa às ${d.comeca} · ${d.veiculos.toLocaleString("pt-BR")} ônibus${d.linhas ? " · só as linhas " + d.linhas.join(", ") : " · a rede inteira"}</small></button>`).join("");
+  const html = `<div class="escolha-dia"><h2>Qual sábado você quer simular?</h2>
+    <p>O replay tem o GPS de ${DIAS.length} sábados. O relógio começa parado e anda quando você acompanha uma linha num ponto; aí chega a previsão a cada 2 minutos simulados.</p>${botoes}</div>`;
+  if ($("chat").dataset.html === html) return;
+  $("chat").innerHTML = html; $("chat").dataset.html = html;
+  $("chat").querySelectorAll("button[data-dia]").forEach((b) => b.onclick = () => escolherDia(b.dataset.dia));
+}
 
 function escapar(t) { return t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
 function whatsapp(t) {
@@ -138,14 +204,21 @@ function desenharLista() {
 function desenharChat() {
   const c = conversas.find((x) => x.id === atual);
   const sim = simulador(atual);
-  $("msg").disabled = !sim; $("form").querySelector("button").disabled = !sim;
-  $("atalhos").innerHTML = sim ? ATALHOS.map((a) => `<button type="button">${escapar(a)}</button>`).join("") : "";
+  const dia = sim ? diaDe(atual) : null, d = infoDia(dia);
+  // Conversa nova do simulador: primeiro o sábado. Conversas que já têm mensagens seguem como estão.
+  const falta = sim && !dia && DIAS.length > 0 && !(c && c.mensagens.length);
+  $("msg").disabled = !sim || falta; $("form").querySelector("button").disabled = !sim || falta;
+  $("trocar").hidden = !sim || !dia;
+  atualizarReplay(); desenharRelogio();
+  $("atalhos").innerHTML = sim && !falta ? ATALHOS.map((a) => `<button type="button">${escapar(a)}</button>`).join("") : "";
   $("atalhos").querySelectorAll("button").forEach((b) => b.onclick = () => enviar(b.textContent));
   $("aviso").textContent = !atual ? "" : sim ? "Simulador: usa o mesmo agente do WhatsApp, mas não manda nada para o celular."
                                             : "Conversa real do WhatsApp: só leitura. Responda pelo celular.";
   if (!atual) return;
   $("titulo").textContent = c ? c.rotulo : "Simulador " + atual.slice(-4);
-  $("subtitulo").textContent = c ? `${c.mensagens.length} mensagens` : "conversa nova";
+  const quando = d ? ` · ${rotuloDia(d)}` : "";
+  $("subtitulo").textContent = (c ? `${c.mensagens.length} mensagens` : "conversa nova") + quando;
+  if (falta) { desenharEscolhaDia(); return; }
   const msgs = c ? [...c.mensagens] : [];
   if (pendente && pendente.id === atual) msgs.push({ de: "pessoa", texto: pendente.texto, em: pendente.em }, { de: "digitando" });
   const ultimaBusao = msgs.map((m) => m.de).lastIndexOf("busao");
@@ -157,9 +230,11 @@ function desenharChat() {
       : ouvido ? `<span class="transcrito">🎤 áudio, transcrito:</span>${whatsapp(m.texto.slice(8))}`
       : (m.audio_id ? `<audio controls preload="none" src="/v1/agente/audios/${m.audio_id}"></audio>` : "") + whatsapp(m.texto);
     const linhas = m.texto.split("\n").filter((l) => l.trim()).length;
-    const meta = m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
+    const meta = m.aviso ? `aviso aprovado pelo operador · ${hora(m.em)}`
+               : m.atualizacao ? `atualização automática · ${hora(m.em)}`
+               : m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
     const botao = m.botao_localizacao ? `<button class="botao-loc" ${sim && i === ultimaBusao ? "" : "disabled"}>📍 Enviar localização</button>` : "";
-    return `<div class="linha ${m.de}"><div class="bolha">${corpo}${botao}<span class="meta">${meta}</span></div></div>`;
+    return `<div class="linha ${m.de}"><div class="bolha${m.aviso ? " aviso" : m.atualizacao ? " atualizacao" : ""}">${corpo}${botao}<span class="meta">${meta}</span></div></div>`;
   }).join("") || '<div class="vazio">Mande uma mensagem ou toque num atalho abaixo.</div>';
   const chat = $("chat"), noFim = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   if (chat.dataset.html !== html) { chat.innerHTML = html; chat.dataset.html = html; if (noFim || pendente) chat.scrollTop = chat.scrollHeight; }
@@ -179,13 +254,15 @@ async function enviar(texto) {
   $("msg").value = ""; $("lugares").classList.remove("aberto"); desenharChat();
   try {
     const r = await fetch("/v1/agente/conversa", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessao: atual.slice(4), mensagem: texto }) });
+      body: JSON.stringify({ sessao: atual.slice(4), mensagem: texto, dia: diaDe(atual) || undefined }) });
     if (!r.ok) $("aviso").textContent = "Erro " + r.status + ": " + (await r.text()).slice(0, 200);
   } finally { pendente = null; await carregar(); }
 }
 
 $("form").onsubmit = (e) => { e.preventDefault(); enviar($("msg").value); };
 $("nova").onclick = () => escolher("web:" + Math.random().toString(36).slice(2, 10));
+// Trocar de dia abre uma conversa nova: as respostas antigas falavam de outro horário.
+$("trocar").onclick = () => $("nova").onclick();
 $("lugares").insertAdjacentHTML("beforeend", Object.keys(LUGARES).map((n) => `<button type="button">${n}</button>`).join(""));
 $("lugares").querySelectorAll("button").forEach((b) => b.onclick = () => {
   const [lat, lon] = LUGARES[b.textContent]; enviar(`[localização ${lat},${lon}]`);
@@ -194,11 +271,20 @@ $("lugares").querySelectorAll("button").forEach((b) => b.onclick = () => {
 fetch("/v1/saude").then((r) => r.json()).then((s) => {
   if (!s.relogio_simulado_utc) return;
   const rio = new Date(new Date(s.relogio_simulado_utc).getTime() - 3 * 3600e3).toISOString();
-  $("replay").textContent = `Demonstração em replay: o horário simulado é ${rio.slice(8, 10)}/${rio.slice(5, 7)}/${rio.slice(0, 4)}, ${rio.slice(11, 16)} (Rio).`;
+  relogioPadrao = `${rio.slice(8, 10)}/${rio.slice(5, 7)}/${rio.slice(0, 4)}, ${rio.slice(11, 16)}`;
+  atualizarReplay();
 }).catch(() => {});
+fetch("/v1/replay/dias").then((r) => r.json()).then((r) => { DIAS = r.dias || []; $("chat").dataset.html = ""; desenharChat(); })
+  .catch(() => {});
 // Quem chega pela primeira vez já cai num simulador pronto para digitar.
 if (!atual) { atual = "web:" + Math.random().toString(36).slice(2, 10); localStorage.setItem("busao-conversa", atual); }
-carregar(); setInterval(() => { if (!pendente) carregar(); }, 3000);
+// Com o relógio andando a tela acompanha mais de perto: a 10x, 2 minutos simulados passam em 12 s.
+let tique = 0;
+carregar(); setInterval(() => {
+  tique++;
+  const r = relogioDe(atual), rapido = r && r.andando;
+  if (!pendente && (rapido || tique % 3 === 0)) carregar();
+}, 1000);
 </script>
 </body>
 </html>
