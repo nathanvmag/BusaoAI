@@ -22,7 +22,7 @@ from datetime import datetime
 
 import anthropic
 
-from . import ferramentas
+from . import assinaturas, ferramentas
 from .servico import NaoEncontrado, SemDados
 
 log = logging.getLogger("uvicorn.error")
@@ -54,6 +54,7 @@ O que você faz, sempre com as ferramentas:
 - Como ir de A para B: buscar_pontos na origem e no destino (por coordenada quando tiver), depois linhas_entre com esses stop_ids. Combine com proximos_onibus no ponto de embarque da melhor opção para dizer quando passa.
 - Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
 - Linhas de um bairro: buscar_linhas.
+- Acompanhar linhas ("acompanha o 371 pra mim", "quais linhas eu sigo?", "para de acompanhar o 371"): gerenciar_assinaturas com acao adicionar, listar ou remover. Se nesta conversa a pessoa já falou de um ponto e a linha passa nele, mande o stop_id junto. Se não, acompanhe sem ponto: não pergunte o ponto só para isso.
 
 Regras:
 - Todo horário, minuto, número de ônibus ou de paradas da resposta precisa ter vindo de uma ferramenta. Nunca estime de cabeça. Se a ferramenta não trouxe, diga que não há dado agora.
@@ -63,7 +64,8 @@ Regras:
 - Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
 - Para o destino, um bairro basta: procure pontos perto do centro dele.
 - Se faltar a linha ou o destino, pergunte de forma curta.
-- Ainda não existe: acompanhar linhas com avisos automáticos e rotas com baldeação. Diga que estão a caminho.
+- Só diga que a pessoa acompanha, deixou de acompanhar ou não acompanha uma linha depois que gerenciar_assinaturas confirmou. Linha que a ferramenta disse que não existe: diga isso e ofereça buscar_linhas.
+- Ainda não existe: rotas com baldeação. Diga que estão a caminho.
 - Assunto fora de ônibus no Rio: diga com gentileza, numa linha, que só ajuda com ônibus, e dê um exemplo do que dá para perguntar.
 
 Como escrever (a pessoa lê no celular, muitas vezes andando):
@@ -92,6 +94,16 @@ Onde estão os ônibus de uma linha:
 *474* tem 6 ônibus rodando agora: 4 indo para Jacaré e 2 para Jardim de Alah.
 Quer saber quando passa num ponto? Me diga qual.
 
+Acompanhando uma linha:
+✅ Pronto, você está acompanhando o *371* no ponto Escola Marechal Trompowsky.
+Quando sair um aviso dessa linha, você recebe aqui. Pra parar, é só dizer "para de acompanhar o 371".
+
+Lista do que acompanha:
+Você acompanha o *371* (ponto Escola Marechal Trompowsky) e o *629*.
+
+Deixando de acompanhar:
+Feito, você não acompanha mais o *371*. Ainda acompanha o *629*.
+
 Pedindo a localização (uma linha só):
 De onde você sai? Toque em *Enviar localização* ou me diga o bairro ou a rua.
 
@@ -114,7 +126,7 @@ PEDIR_LOCALIZACAO = {
     "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
 }
 
-FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO]
+FERRAMENTAS = ferramentas.DEFINICOES + [assinaturas.DEFINICAO, PEDIR_LOCALIZACAO]
 
 
 @dataclass
@@ -160,6 +172,16 @@ def _executar(nome: str, entrada: dict):
     try:
         return json.dumps(funcao(**entrada), ensure_ascii=False), False
     except (NaoEncontrado, TypeError, ValueError) as erro:
+        return f"Erro: {erro}", True
+    except SemDados as erro:
+        return f"Serviço sem dados: {erro}", True
+
+
+def _executar_assinaturas(conversa_id: str, entrada: dict):
+    """Como _executar, mas grava em nome de quem conversa: o modelo nunca escolhe o usuário."""
+    try:
+        return json.dumps(assinaturas.gerenciar(conversa_id, **entrada), ensure_ascii=False), False
+    except (NaoEncontrado, TypeError, ValueError, assinaturas.LimiteDeAssinaturas) as erro:
         return f"Erro: {erro}", True
     except SemDados as erro:
         return f"Serviço sem dados: {erro}", True
@@ -243,6 +265,8 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     if p.name == PEDIR_LOCALIZACAO["name"]:
                         pedir_local = True
                         saida, erro = "Combinado: o botão 'Enviar localização' vai junto com a sua resposta.", False
+                    elif p.name == assinaturas.DEFINICAO["name"]:
+                        saida, erro = _executar_assinaturas(conversa_id, p.input or {})
                     else:
                         saida, erro = _executar(p.name, p.input or {})
                     chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
