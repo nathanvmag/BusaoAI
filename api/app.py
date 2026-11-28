@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import hmac
+import time
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
@@ -25,7 +26,7 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import config, minhas_linhas, servidor_mcp, whatsapp
+from . import aovivo, config, fonte, minhas_linhas, servidor_mcp, whatsapp
 from .avisos import obter_avisos
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
@@ -35,9 +36,14 @@ LOTE_MAX_BYTES = 8 * 1024 * 1024
 
 @asynccontextmanager
 async def _ciclo_de_vida(_app):
+    # O coletor do GPS ao vivo roda sempre, para a chave ter histórico quando for ligada.
+    aovivo.iniciar()
     # O servidor MCP em /mcp precisa do gerente rodando enquanto o app estiver no ar.
-    async with servidor_mcp.http.rodando():
-        yield
+    try:
+        async with servidor_mcp.http.rodando():
+            yield
+    finally:
+        aovivo.parar()
 
 
 app = FastAPI(
@@ -68,8 +74,10 @@ def _sem_dados(_, erro: SemDados):
 
 def instante(em: Optional[str] = Query(
     None, description="Instante da previsão, ISO 8601 em UTC, como 2026-01-03T14:10:00Z. "
-                      "Sem ele, vale o relógio simulado do serviço.")) -> float:
+                      "Sem ele, vale o relógio do serviço: o simulado no replay, o de verdade ao vivo.")) -> float:
     if em is None:
+        if fonte.ao_vivo():
+            return time.time()
         if config.RELOGIO_INICIAL is None:
             raise HTTPException(422, "informe `em`: o serviço não tem relógio simulado configurado")
         return config.RELOGIO_INICIAL.timestamp()
@@ -100,14 +108,58 @@ def saude():
         "versao": config.VERSAO,
         "commit": config.COMMIT,
         "agora_utc": _iso(datetime.now(timezone.utc)),
-        "fonte": config.FONTE,
-        "relogio_simulado_utc": _iso(config.RELOGIO_INICIAL),
+        "fonte": fonte.atual(),
+        "relogio_simulado_utc": None if fonte.ao_vivo() else _iso(config.RELOGIO_INICIAL),
+        "aovivo": _saude_aovivo(),
         "tabelas": tabelas,
         "pronto_para_prever": pronto,
         "janelas_de_dados": obter_servico().janelas() if pronto else [],
         "agente": {"modelo": config.MODELO_TRIAGEM, "chave_configurada": config.tem_chave_do_modelo(),
                    "triagens_por_hora": config.TRIAGENS_POR_HORA, "decisao_exige_token": bool(config.OPERADOR_TOKEN)},
     }
+
+
+def _saude_aovivo():
+    if not aovivo.ligado():
+        return {"situacao": "desligado", "aviso": "O coletor do GPS ao vivo está desligado (COLETOR_AOVIVO=0)."}
+    try:
+        return aovivo.obter_coletor().saude()
+    except Exception as erro:          # sem tabelas, por exemplo
+        return {"situacao": "sem_dados", "aviso": f"O coletor do GPS ao vivo não subiu: {erro}"}
+
+
+def _estado_da_fonte():
+    return {**fonte.estado(), "aovivo": _saude_aovivo()}
+
+
+@app.get("/v1/fonte", summary="Replay ou ao vivo: a chave da fonte dos dados e a saúde do feed", tags=["serviço"])
+def ver_fonte():
+    return _estado_da_fonte()
+
+
+class TrocaDeFonte(BaseModel):
+    fonte: str = Field(..., description="replay ou aovivo", examples=["aovivo"])
+    operador: str = Field(..., min_length=1, description="Quem trocou", examples=["Ana (time)"])
+    forcar: bool = Field(False, description="Liga o ao vivo mesmo sem GPS recente no feed")
+
+
+@app.post("/v1/fonte", summary="Troca a fonte dos dados do serviço inteiro (painel, WhatsApp, MCP e API)",
+          tags=["serviço"])
+def trocar_fonte(corpo: TrocaDeFonte, x_operador_token: Optional[str] = Header(None)):
+    """No replay, tudo funciona como sempre. Ao vivo, o GPS vem do GTFS-Realtime da Prefeitura e o relógio é o real.
+
+    Pedidos com `em` de mais de 2 horas atrás continuam respondidos pelo replay, com a chave em qualquer posição.
+    """
+    if config.OPERADOR_TOKEN and not hmac.compare_digest(x_operador_token or "", config.OPERADOR_TOKEN):
+        raise HTTPException(401, "informe o cabeçalho X-Operador-Token")
+    if corpo.fonte not in fonte.FONTES:
+        raise HTTPException(422, f"`fonte` inválida: {corpo.fonte!r}. Use uma de: {', '.join(fonte.FONTES)}")
+    if corpo.fonte == fonte.AO_VIVO and not corpo.forcar:
+        saude_aovivo = _saude_aovivo()
+        if saude_aovivo["situacao"] in ("sem_dados", "parado", "desligado"):
+            raise HTTPException(409, f"o ao vivo não foi ligado: {saude_aovivo['aviso']}")
+    fonte.definir(corpo.fonte, corpo.operador.strip()[:80])
+    return _estado_da_fonte()
 
 
 @app.get("/v1/linhas", summary="Linhas e seus traçados", tags=["roteiro"])
@@ -257,7 +309,7 @@ def triar_evento(pedido: PedidoDeTriagem, servico: Servico = Depends(obter_servi
         raise HTTPException(502, f"a API do modelo respondeu com erro {erro.status_code}")
     except anthropic.APIConnectionError:
         raise HTTPException(502, "não foi possível falar com a API do modelo")
-    registro.gravar_triagem(dados, em, triagem)
+    registro.gravar_triagem(dados, em, triagem, fonte="aovivo" if servico.gps(em) is servico.aovivo else "replay")
     return {**registro.triagem(pedido.id_evento), "reaproveitada": False}
 
 

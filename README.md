@@ -46,6 +46,14 @@ O agente já rodou com o modelo de verdade nos 10 eventos da linha 371 do caso a
 
 **Agente do passageiro**, pelo WhatsApp (Cloud API da Meta, em `/webhooks/whatsapp`) e pela rota `POST /v1/agente/conversa`. Ele usa seis ferramentas sobre a mesma API: buscar pontos por nome ou localização, próximos ônibus num ponto, ônibus de uma linha, linhas que ligam uma origem a um destino, previsão para quem já está no ônibus e busca de linhas.
 
+**Dados ao vivo**, com uma chave no painel do operador. O padrão é o replay, que funciona como sempre: o GPS de sábados do histórico e o horário simulado. Ligada a chave, o serviço inteiro (painel, WhatsApp, MCP e API) passa a usar o GPS de agora, do GTFS-Realtime da Prefeitura (`dados.mobilidade.rio/gtfs/realtime/onibus/vehicle-positions`), e o relógio de verdade.
+
+- O coletor consulta o feed a cada 30 s, mesmo no replay, para a chave já ter histórico quando for ligada. O feed não traz a linha nem o traçado: os dois saem do `route_id`, do `direction_id` e do `trip_id`, que batem com o GTFS do roteiro. Cerca de 99% dos ônibus ficam localizados.
+- A troca exige o `X-Operador-Token` e fica registrada (quem e quando) no SQLite, então sobrevive a um reinício. `GET /v1/fonte` mostra a chave e a saúde do feed.
+- Se o feed cair com a chave ligada, o serviço continua no ao vivo, sem ônibus, e o painel mostra o aviso. Não volta sozinho ao replay.
+- Pedidos com `em` de mais de 2 horas atrás continuam respondidos pelo replay. A API do desafio responde igual com a chave em qualquer posição.
+- Triagens feitas ao vivo ficam marcadas, e o `decisoes.csv` continua só com as do replay.
+
 **Servidor MCP**, em `/mcp`: as mesmas seis ferramentas do agente do passageiro, para quem quiser usar a própria IA (Claude, ChatGPT, Cursor ou qualquer cliente MCP) em vez do nosso WhatsApp. São só consultas, sem gravar nada, e não passam pelo nosso modelo. Como conectar:
 
 - **Remoto** (Streamable HTTP): adicione o conector com a URL `https://busaoai.digitalnvm.com/mcp`. No Claude Code: `claude mcp add --transport http busao-ai https://busaoai.digitalnvm.com/mcp`.
@@ -85,7 +93,7 @@ Um serviço Python só, em Docker.
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
 | `agente/` | Agente de triagem: ferramentas, laço e registro das decisões |
-| `tests/` | 310 testes automáticos |
+| `tests/` | 445 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.

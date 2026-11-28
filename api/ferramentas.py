@@ -15,7 +15,7 @@ import duckdb
 
 from nucleo.tempo import epoch
 
-from . import config
+from . import config, fonte
 from .servico import NaoEncontrado, SemDados, obter_servico
 
 RIO = ZoneInfo("America/Sao_Paulo")
@@ -26,7 +26,10 @@ INSTANTE_DA_CONVERSA: ContextVar = ContextVar("instante_da_conversa", default=No
 
 
 def agora() -> float:
-    """O instante das consultas: o da conversa, o relógio simulado do replay ou, sem eles, o relógio de verdade."""
+    """O instante das consultas. Ao vivo, o relógio de verdade. No replay, o da conversa, o relógio
+    simulado ou, sem eles, o de verdade."""
+    if fonte.ao_vivo():
+        return datetime.now(timezone.utc).timestamp()
     da_conversa = INSTANTE_DA_CONVERSA.get()
     if da_conversa is not None:
         return da_conversa

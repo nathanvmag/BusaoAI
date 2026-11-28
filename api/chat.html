@@ -124,7 +124,7 @@ const ATALHOS = ["Oi", "Quando passa o 371 no Maracanã?", "Acompanha o 371 pra 
                  "De Copacabana para o Centro", "Onde estão os ônibus do 474?", "Me responde em áudio: quando passa o 371 no Maracanã?", "Me conta uma piada"];
 
 let conversas = [], atual = localStorage.getItem("busao-conversa"), pendente = null;
-let DIAS = [], relogioPadrao = null;
+let DIAS = [], relogioPadrao = null, AO_VIVO = false;
 const $ = (id) => document.getElementById(id);
 
 // O sábado do replay de cada conversa do simulador. O servidor também guarda, e ele vale mais.
@@ -156,6 +156,7 @@ function desenharRelogio() {
   });
 }
 function atualizarReplay() {
+  if (AO_VIVO) { $("replay").textContent = "Ao vivo: GPS dos ônibus da SMTR agora, com cerca de 1 minuto de atraso."; return; }
   const d = simulador(atual) && infoDia(diaDe(atual));
   const texto = d ? `${rotuloDia(d)}, ${horaSimulada(atual)}` : relogioPadrao;
   if (texto) $("replay").textContent = `Demonstração em replay: o horário simulado é ${texto} (Rio).`;
@@ -282,6 +283,8 @@ $("lugares").querySelectorAll("button").forEach((b) => b.onclick = () => {
 });
 // O replay tem de mostrar o horário simulado: as respostas falam nesse horário, não no do relógio.
 fetch("/v1/saude").then((r) => r.json()).then((s) => {
+  AO_VIVO = s.fonte === "aovivo";
+  if (AO_VIVO) return atualizarReplay();
   if (!s.relogio_simulado_utc) return;
   const rio = new Date(new Date(s.relogio_simulado_utc).getTime() - 3 * 3600e3).toISOString();
   relogioPadrao = `${rio.slice(8, 10)}/${rio.slice(5, 7)}/${rio.slice(0, 4)}, ${rio.slice(11, 16)}`;

@@ -99,17 +99,26 @@ O ritmo recente de um ônibus inclui paradas e semáforos, e não prevê o que v
 - **Histórico curto.** Três sábados, das 10h às 11h30. Fora dessa janela o modelo não foi medido.
 - **Início de traçado.** Ônibus no ponto inicial acertam 52%: não há como saber quando saem do terminal.
 
-## Validação com dados ao vivo: tentada, sem resultado
+## Validação com dados ao vivo: 68,5% dentro de 2 minutos
 
-`scripts/validar_aovivo.py` baixa os últimos minutos da API de frota da SMTR, prevê com o que existia 20 minutos atrás e mede contra o que os ônibus fizeram depois. Em 28/11/2026, por volta das 13h, a API respondeu com erro 500 em 24 de 26 minutos, e não houve janela suficiente para medir. **Não existe nota ao vivo.**
+**Fonte:** o GTFS-Realtime de ônibus da Prefeitura (`dados.mobilidade.rio/gtfs/realtime/onibus/vehicle-positions`). A API centralizada de frota (`its.mobilidade.rio`) ficou fora do ar em 28/11/2026: na primeira tentativa, por volta das 13h, ela respondeu com erro 500 em 24 de 26 minutos.
 
-O que os dois minutos baixados mostraram:
+**Como foi medido.** O feed foi consultado a cada 30 s, das 16h59 às 17h33 de sábado, 28/11/2026, com `scripts/coletar_gtfs_rt.py`. O resultado foi um arquivo no formato da SMTR, medido com `scripts/validar_aovivo.py --arquivo`: a previsão é feita como se fosse 17h14, só com o que existia até ali, e comparada com as passagens que o próprio GPS mostrou nos 20 minutos seguintes.
 
-- 91,8% dos registros passam pela limpeza.
-- Só 43,9% dos registros limpos trazem um traçado que existe no GTFS. Nos arquivos da organização são 78%.
-- O BRT aparece ao vivo (2.234 registros) e não está no histórico.
+| Medida | Resultado |
+| --- | --- |
+| Registros limpos | 98,8% de 105.243, de 2.120 veículos |
+| Com traçado do roteiro | 99,4% dos limpos |
+| Sentido do feed confere com o movimento | 97,4% dos que andaram mais de 150 m |
+| Pedidos com resposta | 16.314, de 1.627 veículos em 296 linhas |
+| **Dentro de 2 minutos** | **68,5%** (até 5 min: 91,3%; 5 a 10 min: 66,1%; 10 a 20 min: 43,2%) |
+| Regra de bolso (1,3 min por ponto) | 33,8% |
 
-Para o serviço atender ao vivo, falta ligar ao roteiro os veículos sem traçado válido, pela linha e pela posição.
+**Por que fica abaixo dos 77,4% do histórico.** Ao vivo, 52% das previsões usam o tempo planejado do GTFS (10.448 de 20.024). Na validação do histórico, eram 9%. No histórico, o planejado acertou 60%, bem abaixo dos outros. Muitos trechos rodados hoje não têm tempo aprendido nos três sábados do histórico. O caminho para subir a nota é aprender os trechos com o próprio GPS ao vivo, acumulado dia a dia.
+
+**Linha e traçado.** O feed não traz `servico` nem `shape_id`. Os dois saem do roteiro:
+- a linha, pelo `route_id`, que é o mesmo do GTFS: 272 de 277 linhas do feed existem no roteiro;
+- o traçado, pelo `trip_id` quando ele está no GTFS estático (40% dos ônibus) e, senão, pelo par `route_id` + `direction_id` quando o roteiro tem um traçado só para ele (99%). Nos 568 casos em que os dois caminhos existem, eles concordaram em todos.
 
 ## Ideias ainda não testadas
 
