@@ -393,7 +393,7 @@ Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o
 - **Validado contra a organização.** Nosso medidor dá o mesmo resultado que o `avaliar_previsao.py` deles, e as passagens calculadas reproduzem 99,2% das chegadas observadas.
 - **Voz sem chave de API.** A transcrição roda no próprio servidor, e a fala usa as vozes neurais públicas do edge-tts.
 - **Deploy automático.** Um push na branch `production` roda os testes no GitHub Actions e, se passarem, atualiza o servidor. Ver [.github/workflows/deploy.yml](.github/workflows/deploy.yml).
-- **Ao vivo com uma chave.** O painel do operador tem a chave **Replay | Ao vivo**, que vale para o serviço inteiro (painel, WhatsApp, MCP e API). O padrão é o replay. Ao vivo, o GPS vem do GTFS-Realtime da Prefeitura, que um coletor consulta a cada 30 s, e o relógio é o de verdade. A previsão, o detector e os agentes não mudam.
+- **Ao vivo com uma chave (beta).** O painel do operador tem a chave **Replay | Ao vivo**, que vale para o serviço inteiro (painel, WhatsApp, MCP e API). O padrão é o replay. Ao vivo, o GPS vem do GTFS-Realtime da Prefeitura, que um coletor consulta a cada 30 s, e o relógio é o de verdade. A previsão, o detector e os agentes não mudam.
   - O feed não traz linha nem traçado: os dois saem do `route_id`, do `direction_id` e do `trip_id`, que batem com o GTFS do roteiro. Cerca de 99% dos ônibus ficam localizados.
   - A troca exige o token do operador e fica gravada.
   - Se o feed cair, o serviço fica sem ônibus e o painel avisa. Ele não volta sozinho ao replay.
@@ -415,12 +415,12 @@ Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o
 | `GET /v1/pontos/{stop_id}/previsoes?em=` | Próximos ônibus a chegar num ponto |
 | `GET /v1/eventos?servico=371&em=` | Eventos candidatos de uma linha |
 | `GET /v1/saude` | Estado do serviço e janelas de dados |
-| `GET /v1/fonte`, `POST /v1/fonte` | A chave replay ou ao vivo e a saúde do feed; trocar exige o token do operador |
+| `GET /v1/fonte`, `POST /v1/fonte` | A chave replay ou ao vivo (beta) e a saúde do feed; trocar exige o token do operador |
 
 ## Limites que conhecemos
 
 - **Previsão abaixo da meta.** 77,4% contra os 90% da Prefeitura.
-- **Ao vivo acerta menos que o replay.** Com o GTFS-Realtime da Prefeitura (sábado, 17h14), a previsão acertou 68,5% dentro de 2 minutos, em 16.314 pedidos de 296 linhas, contra 33,8% da regra de bolso. Metade dos trechos rodados ao vivo não tem tempo aprendido no histórico e usa o planejado do GTFS. Detalhes em [second-brain/validacao.md](second-brain/validacao.md). A API centralizada de frota da SMTR estava fora do ar, por isso o ao vivo usa o GTFS-Realtime.
+- **Ao vivo ainda é beta e acerta menos que o replay.** Com o GTFS-Realtime da Prefeitura (sábado, 17h14), a previsão acertou 68,5% dentro de 2 minutos, em 16.314 pedidos de 296 linhas, contra 33,8% da regra de bolso. Metade dos trechos rodados ao vivo não tem tempo aprendido no histórico e usa o planejado do GTFS. Detalhes em [second-brain/validacao.md](second-brain/validacao.md). A API centralizada de frota da SMTR estava fora do ar, por isso o ao vivo usa o GTFS-Realtime.
 - **"Viagem que não saiu" não é detectada.** Os outros quatro tipos são.
 - **Evento é candidato, não fato.** Os dados não trazem cancelamento nem desvio confirmado; por isso a decisão é de uma pessoa.
 - **Só rota direta.** O agente do passageiro ainda não planeja baldeação.
@@ -462,7 +462,7 @@ Os agentes precisam de `ANTHROPIC_API_KEY`. Na primeira nota de voz, o modelo Wh
 
 ## Vídeo demo
 
-Pendente.
+- [Demo de 60 segundos](https://drive.google.com/file/d/1Y0SYVJATIEdwwKfatntSaqFQpI2wt0_d/view?usp=sharing)
 
 ---
 
