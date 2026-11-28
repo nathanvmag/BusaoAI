@@ -52,6 +52,7 @@ app = FastAPI(
 )
 app.include_router(whatsapp.router)
 app.router.routes.append(servidor_mcp.rota)
+app.router.routes.extend(servidor_mcp.rotas_do_icone)
 
 
 @app.exception_handler(NaoEncontrado)
@@ -355,6 +356,7 @@ def inicio():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Busão AÍ · Monitor da Mobilidade</title>
+<link rel="icon" type="image/png" href="/icone.png">
 <style>
   body {{ font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }}
   code {{ background: #f1f1f1; padding: .1rem .3rem; border-radius: .25rem; }}
