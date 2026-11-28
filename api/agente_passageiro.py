@@ -26,7 +26,7 @@ from functools import lru_cache
 
 import anthropic
 
-from nucleo.tempo import epoch
+from nucleo.tempo import epoch, iso
 
 from . import assinaturas, ferramentas, voz
 from .servico import NaoEncontrado, SemDados, obter_servico
@@ -602,6 +602,24 @@ def _resumo_relogio(c: _Conversa):
     agora = instante(c)
     return {"agora": agora, "hora": ferramentas.hora_local(agora), "velocidade": c.velocidade,
             "andando": c.relogio is not None, "fim": ferramentas.hora_local(c.fim), "acabou": agora >= c.fim}
+
+
+def relogio_mais_recente():
+    """O relógio da conversa com relógio próprio usada por último (simulador ou WhatsApp), para o painel seguir.
+
+    Só o relógio: nada de mensagens, telefone ou id da conversa. None se nenhuma conversa escolheu um sábado.
+    """
+    with _trava_global:
+        candidatas = [(max([c.ultima] + [m["em"] for m in c.transcricao[-1:]]), cid, c)
+                      for cid, c in _conversas.items() if c.dia]
+        if not candidatas:
+            return None
+        _, cid, c = max(candidatas, key=lambda x: x[0])
+        r = _resumo_relogio(c)
+    em = _minuto(r["agora"])
+    return {"dia": c.dia, "hora": ferramentas.hora_local(em), "em": iso(em), "andando": r["andando"],
+            "velocidade": r["velocidade"], "acabou": r["acabou"],
+            "canal": "WhatsApp" if cid.startswith("wa:") else "simulador"}
 
 
 def conversas() -> list[dict]:
