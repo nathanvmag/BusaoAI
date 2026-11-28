@@ -17,13 +17,19 @@ import logging
 import os
 import threading
 import time
+import uuid
+from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 
 import anthropic
 
-from . import ferramentas
-from .servico import NaoEncontrado, SemDados
+from nucleo.tempo import epoch
+
+from . import assinaturas, ferramentas, voz
+from .servico import NaoEncontrado, SemDados, obter_servico
 
 log = logging.getLogger("uvicorn.error")
 
@@ -44,26 +50,37 @@ def disponivel() -> bool:
 def _sistema() -> str:
     em = ferramentas.agora()
     data = datetime.fromtimestamp(em, ferramentas.RIO).strftime("%d/%m/%Y")
+    linhas = _LINHAS_DO_DIA.get()
+    so_estas = "" if not linhas else (
+        f"\nNeste sábado do replay só há GPS das linhas {', '.join(linhas)}. Se a pessoa perguntar por outra linha, "
+        f"diga numa linha que este dia da demonstração não tem dados dela e sugira uma dessas linhas ou trocar o "
+        f"dia no topo da tela.\n")
     return f"""Você é o Busão AÍ, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp. Seu nome é sempre escrito assim: Busão AÍ.
 
 Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora (demonstração do hackathon). Fale "agora" normalmente; só explique a reprodução se perguntarem.
-
+{so_estas}
 O que você faz, sempre com as ferramentas:
 - Quando passa o ônibus num ponto: ache o ponto (buscar_pontos), depois proximos_onibus.
 - Onde estão os ônibus de uma linha: onibus_da_linha.
 - Como ir de A para B: buscar_pontos na origem e no destino (por coordenada quando tiver), depois linhas_entre com esses stop_ids. Combine com proximos_onibus no ponto de embarque da melhor opção para dizer quando passa.
 - Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
 - Linhas de um bairro: buscar_linhas.
+- Acompanhar linhas ("acompanha o 371 pra mim", "quais linhas eu sigo?", "para de acompanhar o 371"): gerenciar_assinaturas com acao adicionar, listar ou remover. Se nesta conversa a pessoa já falou de um ponto e a linha passa nele, mande o stop_id junto. Se não, acompanhe sem ponto: não pergunte o ponto só para isso.
 
 Regras:
 - Todo horário, minuto, número de ônibus ou de paradas da resposta precisa ter vindo de uma ferramenta. Nunca estime de cabeça. Se a ferramenta não trouxe, diga que não há dado agora.
+- Áudio: a pessoa pode mandar áudio; ele chega transcrito como "[áudio] texto". A transcrição pode errar números e nomes (ex.: "três sete um" é a linha 371): entenda pelo contexto e, se ficar ambíguo, confirme numa linha.
+- Responder em áudio: só quando a pessoa pedir ("me responde em áudio", "manda um áudio", "não consigo ler agora"). Aí chame responder_em_audio por último, depois das consultas, com a fala, e escreva o texto normal também. Se ela pediu para responder sempre em áudio, continue chamando até ela pedir para parar.
 - A localização compartilhada chega como "[localização lat,lon]": use essas coordenadas em buscar_pontos. Ela vale para o resto da conversa como "onde a pessoa está".
 - Quando pedir a localização: só quando a ORIGEM não foi dita e ainda não há localização nesta conversa. Exemplos: "como vou para a Central?", "quando passa ônibus aqui?", "tem ônibus perto de mim?", "qual ônibus pego pra Copacabana?". Aí chame pedir_localizacao e pergunte numa linha onde a pessoa está (ou que mande a localização pelo botão). Não responda a rota antes disso.
 - Quando NÃO pedir: se a pessoa disse os dois lugares ("de Copacabana para a Central", "do Maracanã até a Tijuca") ou o lugar da pergunta ("quando passa o 371 no Maracanã"). Responda direto. Use coordenadas aproximadas que você conheça só para buscar pontos e diga o nome do ponto de embarque escolhido.
 - Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
 - Para o destino, um bairro basta: procure pontos perto do centro dele.
 - Se faltar a linha ou o destino, pergunte de forma curta.
-- Ainda não existe: acompanhar linhas com avisos automáticos e rotas com baldeação. Diga que estão a caminho.
+- Uma mensagem pode começar com "[aviso que você mandou antes: ...]". É um aviso que o operador aprovou e a pessoa já recebeu. Use-o se ela perguntar sobre a linha, sem repetir o aviso inteiro.
+- Se gerenciar_assinaturas trouxer "atualizacoes", diga isso numa linha curta, com suas palavras.
+- Só diga que a pessoa acompanha, deixou de acompanhar ou não acompanha uma linha depois que gerenciar_assinaturas confirmou. Linha que a ferramenta disse que não existe: diga isso e ofereça buscar_linhas.
+- Ainda não existe: rotas com baldeação. Diga que estão a caminho.
 - Assunto fora de ônibus no Rio: diga com gentileza, numa linha, que só ajuda com ônibus, e dê um exemplo do que dá para perguntar.
 
 Como escrever (a pessoa lê no celular, muitas vezes andando):
@@ -92,6 +109,16 @@ Onde estão os ônibus de uma linha:
 *474* tem 6 ônibus rodando agora: 4 indo para Jacaré e 2 para Jardim de Alah.
 Quer saber quando passa num ponto? Me diga qual.
 
+Acompanhando uma linha:
+✅ Pronto, você está acompanhando o *371* no ponto Escola Marechal Trompowsky.
+Quando sair um aviso dessa linha, você recebe aqui. Pra parar, é só dizer "para de acompanhar o 371".
+
+Lista do que acompanha:
+Você acompanha o *371* (ponto Escola Marechal Trompowsky) e o *629*.
+
+Deixando de acompanhar:
+Feito, você não acompanha mais o *371*. Ainda acompanha o *629*.
+
 Pedindo a localização (uma linha só):
 De onde você sai? Toque em *Enviar localização* ou me diga o bairro ou a rua.
 
@@ -100,7 +127,12 @@ Oi! Sou o *Busão AÍ* 🚌 Te digo quando passa seu ônibus e qual pegar no Rio
 Pergunta assim:
 "Quando passa o 371 no Maracanã?"
 "Como vou de Copacabana pra Central?"
-"Onde estão os ônibus do 474?\""""
+"Onde estão os ônibus do 474?"
+🎤 Pode mandar áudio também. Se preferir ouvir a resposta, é só pedir."""
+
+
+# As linhas do sábado escolhido, quando o dia é parcial. Vale só durante a resposta àquela conversa.
+_LINHAS_DO_DIA: ContextVar = ContextVar("linhas_do_dia", default=None)
 
 
 PEDIR_LOCALIZACAO = {
@@ -114,13 +146,40 @@ PEDIR_LOCALIZACAO = {
     "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
 }
 
-FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO]
+RESPONDER_EM_AUDIO = {
+    "name": "responder_em_audio",
+    "description": (
+        "Manda a sua resposta também como nota de voz no WhatsApp. Use só quando a pessoa pediu resposta em áudio "
+        "(nesta mensagem ou antes, pedindo para ser sempre assim). Chame por último, depois das consultas, e "
+        "escreva o texto normal em seguida."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "fala": {
+                "type": "string",
+                "description": (
+                    "A resposta escrita para ser ouvida, no máximo 4 frases: frases completas, sem emojis, "
+                    "abreviações nem símbolos. Horários como 'onze e vinte', linhas como 'o três sete um' ou "
+                    "'o 371'. Ex.: 'O 371 passa no ponto da Escola Marechal Trompowsky às onze e vinte, daqui a "
+                    "onze minutos. Depois tem às onze e vinte e seis.'"
+                ),
+            },
+        },
+        "required": ["fala"],
+        "additionalProperties": False,
+    },
+}
+
+FERRAMENTAS = ferramentas.DEFINICOES + [assinaturas.DEFINICAO, PEDIR_LOCALIZACAO, RESPONDER_EM_AUDIO]
 
 
 @dataclass
 class Resposta:
     texto: str
     pedir_localizacao: bool = False
+    fala: str | None = None       # o modelo pediu resposta em áudio com esta fala
+    audio: bytes | None = None    # a nota de voz pronta (OGG/Opus), quando a fala deu certo
 
 
 class _Conversa:
@@ -129,6 +188,12 @@ class _Conversa:
         self.ultima = 0.0
         self.respostas = []          # instantes das respostas, para o teto por hora
         self.transcricao = []        # o que a pessoa viu, para a tela /chat (não volta ao modelo)
+        self.avisos = []             # avisos recebidos desde a última mensagem, para o modelo saber deles
+        self.dia = None              # o sábado do replay escolhido no simulador; None = relógio do serviço
+        self.em = None               # o "agora" desse dia enquanto o relógio está parado (epoch, s)
+        self.fim = None              # até quando o replay desse dia tem GPS
+        self.relogio = None          # relógio andando: inicio_sim, inicio_real, velocidade, ultima_atualizacao
+        self.velocidade = 1          # a escolhida na tela, vale também para quando o relógio começar
         self.trava = threading.Lock()
 
 
@@ -165,32 +230,245 @@ def _executar(nome: str, entrada: dict):
         return f"Serviço sem dados: {erro}", True
 
 
+def _executar_assinaturas(conversa_id: str, entrada: dict):
+    """Como _executar, mas grava em nome de quem conversa: o modelo nunca escolhe o usuário."""
+    try:
+        saida = assinaturas.gerenciar(conversa_id, **entrada)
+        _relogio_conforme_assinaturas(conversa_id, saida)
+        return json.dumps(saida, ensure_ascii=False), False
+    except (NaoEncontrado, TypeError, ValueError, assinaturas.LimiteDeAssinaturas) as erro:
+        return f"Erro: {erro}", True
+    except SemDados as erro:
+        return f"Serviço sem dados: {erro}", True
+
+
+def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
+    """No simulador, acompanhar uma linha num ponto põe o relógio para andar; não acompanhar nada o congela."""
+    c = _conversa(conversa_id)
+    if not c.dia:
+        return
+    do_dia = linhas_do_dia(c.dia)
+    com_ponto = [a for a in saida["acompanhando"] if a.get("stop_id")]
+    fora_do_dia = [a["linha"] for a in com_ponto if do_dia is not None and a["linha"] not in do_dia]
+    com_ponto = [a for a in com_ponto if a["linha"] not in fora_do_dia]
+    if not saida["acompanhando"]:
+        parar_relogio(conversa_id)
+    elif fora_do_dia and not com_ponto:
+        saida["atualizacoes"] = (f"O replay deste sábado não tem GPS da linha {', '.join(fora_do_dia)}, então não há "
+                                 f"previsão automática. Ele só tem as linhas {', '.join(do_dia)}. Diga isso e "
+                                 f"sugira uma dessas linhas ou trocar o dia no topo da tela.")
+    elif com_ponto:
+        if iniciar_relogio(conversa_id):
+            saida["atualizacoes"] = (f"Começaram: a cada 2 minutos do relógio simulado a pessoa recebe aqui a "
+                                     f"previsão de chegada no ponto. Relógio em {c.velocidade}x; ela muda a "
+                                     f"velocidade no topo da tela.")
+    else:
+        saida["atualizacoes"] = "Sem ponto não há previsão de chegada automática. Se quiser, pergunte qual é o ponto."
+
+
 def _texto(conteudo) -> str:
     return "\n".join(b.text for b in conteudo if getattr(b, "type", None) == "text").strip()
 
 
 MAX_TRANSCRICAO = 200
+MAX_AUDIOS = 50
+_audios: "OrderedDict[str, bytes]" = OrderedDict()   # as últimas notas de voz, para a tela /chat tocar
 
 
-def responder(conversa_id: str, mensagem: str) -> Resposta:
-    """Uma mensagem do passageiro entra, uma resposta pronta para enviar sai."""
-    entrou = time.time()
-    resposta = _responder(conversa_id, mensagem)
+def audio(audio_id: str) -> bytes | None:
+    with _trava_global:
+        return _audios.get(audio_id)
+
+
+_DIAS_SEMANA =["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+AQUECIMENTO_S = 15 * 60        # GPS anterior ao "agora" inicial, para já haver ônibus localizados
+VELOCIDADES = (1, 2, 5, 10)
+
+
+def _minuto(t: float) -> float:
+    return t - t % 60
+
+
+POUCAS_LINHAS = 30            # abaixo disso o dia é parcial e a tela lista as linhas que ele tem
+
+
+@lru_cache(maxsize=1)
+def _linhas_por_dia() -> dict:
+    """Linhas com GPS em cada dia do replay, só para os dias parciais. Dia ausente = a rede inteira."""
+    import duckdb
+    from . import config
+    linhas = duckdb.execute(
+        "select strftime(to_timestamp(t) at time zone 'UTC', '%Y-%m-%d'), list(distinct servico order by servico) "
+        "from read_parquet(?) group by 1", [str(config.TABELAS["posicoes"])]).fetchall()
+    return {dia: servicos for dia, servicos in linhas if len(servicos) < POUCAS_LINHAS}
+
+
+def linhas_do_dia(dia: str):
+    """As linhas que o sábado tem, ou None quando ele tem a rede inteira."""
+    if not dia:
+        return None
+    try:
+        return _linhas_por_dia().get(dia)
+    except Exception:                        # sem a tabela, não restringe nada
+        log.warning("Não deu para ler as linhas do dia %s", dia)
+        return None
+
+
+def dias_do_replay() -> list[dict]:
+    """Os dias que o replay tem. A conversa começa 15 min depois do início da janela, para sobrar
+    GPS à frente quando o relógio andar, e o replay acaba no último minuto com GPS.
+
+    Os instantes caem no início do minuto, porque só vale o GPS recebido num minuto anterior ao da consulta.
+    """
+    dias = []
+    for j in obter_servico().janelas():
+        primeiro, ultimo = epoch(j["primeiro_registro"]), epoch(j["ultimo_registro"])
+        fim = _minuto(ultimo)
+        em = min(_minuto(primeiro + AQUECIMENTO_S), fim)
+        local = datetime.fromtimestamp(em, ferramentas.RIO)
+        dias.append({"dia": j["dia"], "semana": _DIAS_SEMANA[local.weekday()], "data": local.strftime("%d/%m/%Y"),
+                     "de": ferramentas.hora_local(primeiro), "comeca": ferramentas.hora_local(em),
+                     "ate": ferramentas.hora_local(fim), "veiculos": j["veiculos"], "em": em, "fim": fim,
+                     "linhas": linhas_do_dia(j["dia"])})
+    return dias
+
+
+def _dia(dia: str) -> dict:
+    for d in dias_do_replay():
+        if d["dia"] == dia:
+            return d
+    raise ValueError(f"o replay não tem o dia {dia!r}")
+
+
+def instante(c: _Conversa, agora_real: float = None):
+    """O "agora" da conversa: parado no início do dia até o relógio começar, depois andando na velocidade escolhida."""
+    r = c.relogio
+    if r is not None:
+        agora_real = time.time() if agora_real is None else agora_real
+        return min(r["inicio_sim"] + (agora_real - r["inicio_real"]) * r["velocidade"], c.fim)
+    return c.em if c.dia else None
+
+
+def iniciar_relogio(conversa_id: str, agora_real: float = None) -> bool:
+    """Põe o relógio da conversa para andar. Só no simulador, com um dia escolhido. Devolve se começou agora."""
     c = _conversa(conversa_id)
     with _trava_global:
+        if c.dia is None or c.relogio is not None:
+            return False
+        c.relogio = {"inicio_sim": c.em, "inicio_real": time.time() if agora_real is None else agora_real,
+                     "velocidade": c.velocidade, "ultima_atualizacao": None, "encerrado": False}
+    from . import atualizacoes
+    atualizacoes.garantir_rodando()
+    return True
+
+
+def parar_relogio(conversa_id: str, agora_real: float = None) -> None:
+    """Congela o relógio onde ele está (a pessoa deixou de acompanhar tudo, ou o replay acabou)."""
+    c = _conversa(conversa_id)
+    with _trava_global:
+        if c.relogio is not None:
+            c.em, c.relogio = instante(c, agora_real), None
+
+
+def mudar_velocidade(conversa_id: str, velocidade: int, agora_real: float = None) -> None:
+    """Troca a velocidade sem pular no tempo: o relógio continua do instante em que está."""
+    if velocidade not in VELOCIDADES:
+        raise ValueError(f"velocidade inválida: {velocidade}. Use uma de: {', '.join(map(str, VELOCIDADES))}")
+    c = _conversa(conversa_id)
+    agora_real = time.time() if agora_real is None else agora_real
+    with _trava_global:
+        c.velocidade = velocidade
+        if c.relogio is not None:
+            c.relogio.update(inicio_sim=instante(c, agora_real), inicio_real=agora_real, velocidade=velocidade)
+
+
+def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
+    """Uma mensagem do passageiro entra, uma resposta pronta para enviar sai.
+
+    `dia` escolhe o sábado do replay (AAAA-MM-DD). Trocar de dia recomeça a conversa,
+    porque as respostas anteriores falavam de outro horário.
+    """
+    c = _conversa(conversa_id)
+    if dia is not None:
+        d = _dia(dia)
+        with c.trava:
+            if c.dia != dia:
+                if c.dia is not None:
+                    c.mensagens = []
+                c.dia, c.em, c.fim, c.relogio = dia, d["em"], d["fim"], None
+    entrou = time.time()
+    # Consulta no início do minuto simulado: o GPS chega organizado por minuto, e assim o agente e as
+    # atualizações automáticas veem os mesmos ônibus no mesmo minuto.
+    em = instante(c)
+    marca = ferramentas.INSTANTE_DA_CONVERSA.set(None if em is None else _minuto(em))
+    marca_linhas = _LINHAS_DO_DIA.set(linhas_do_dia(c.dia))
+    try:
+        resposta = _responder(conversa_id, mensagem)
+    finally:
+        ferramentas.INSTANTE_DA_CONVERSA.reset(marca)
+        _LINHAS_DO_DIA.reset(marca_linhas)
+    audio_id = None
+    if resposta.fala:
+        try:
+            resposta.audio = voz.sintetizar(resposta.fala)
+        except voz.ErroDeVoz as erro:
+            log.warning("Resposta em áudio falhou, vai só o texto: %s", erro)
+    with _trava_global:
+        if resposta.audio:
+            audio_id = uuid.uuid4().hex
+            _audios[audio_id] = resposta.audio
+            while len(_audios) > MAX_AUDIOS:
+                _audios.popitem(last=False)
         c.transcricao += [
             {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
             {"de": "busao", "texto": resposta.texto, "em": time.time(),
-             "botao_localizacao": resposta.pedir_localizacao},
+             "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id},
         ]
         del c.transcricao[:-MAX_TRANSCRICAO]
     return resposta
 
 
+def anotar_aviso(conversa_id: str, texto: str) -> None:
+    """Um aviso aprovado pelo operador entra na conversa: aparece na tela e o modelo fica sabendo dele."""
+    c = _conversa(conversa_id)
+    with _trava_global:
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "aviso": True})
+        del c.transcricao[:-MAX_TRANSCRICAO]
+        c.avisos = (c.avisos + [texto])[-5:]
+
+
+def anotar_atualizacao(conversa_id: str, texto: str) -> None:
+    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo."""
+    c = _conversa(conversa_id)
+    with _trava_global:
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "atualizacao": True})
+        del c.transcricao[:-MAX_TRANSCRICAO]
+
+
+def _com_avisos(c: _Conversa, mensagem: str) -> str:
+    with _trava_global:
+        avisos, c.avisos = c.avisos, []
+    if not avisos:
+        return mensagem
+    return "".join(f"[aviso que você mandou antes: {a}]\n" for a in avisos) + mensagem
+
+
+def _resumo_relogio(c: _Conversa):
+    """O relógio como a tela mostra. None quando a conversa usa o relógio do serviço."""
+    if not c.dia:
+        return None
+    agora = instante(c)
+    return {"agora": agora, "hora": ferramentas.hora_local(agora), "velocidade": c.velocidade,
+            "andando": c.relogio is not None, "fim": ferramentas.hora_local(c.fim), "acabou": agora >= c.fim}
+
+
 def conversas() -> list[dict]:
     """As conversas desde que o servidor subiu, a mais recente primeiro."""
     with _trava_global:
-        lista = [{"id": cid, "mensagens": list(c.transcricao)} for cid, c in _conversas.items() if c.transcricao]
+        lista = [{"id": cid, "dia": c.dia, "relogio": _resumo_relogio(c), "mensagens": list(c.transcricao)}
+                 for cid, c in _conversas.items() if c.transcricao]
     return sorted(lista, key=lambda c: c["mensagens"][-1]["em"], reverse=True)
 
 
@@ -210,9 +488,10 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
         c.respostas.append(agora)
 
         inicio = len(c.mensagens)
-        c.mensagens.append({"role": "user", "content": mensagem[:2000]})
+        c.mensagens.append({"role": "user", "content": _com_avisos(c, mensagem[:2000])})
         chamadas = []
         pedir_local = False
+        fala = None
         try:
             for _ in range(MAX_PASSOS):
                 resposta = _obter_cliente().beta.messages.create(
@@ -243,6 +522,12 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     if p.name == PEDIR_LOCALIZACAO["name"]:
                         pedir_local = True
                         saida, erro = "Combinado: o botão 'Enviar localização' vai junto com a sua resposta.", False
+                    elif p.name == assinaturas.DEFINICAO["name"]:
+                        saida, erro = _executar_assinaturas(conversa_id, p.input or {})
+                    elif p.name == RESPONDER_EM_AUDIO["name"]:
+                        fala = str((p.input or {}).get("fala", "")).strip() or None
+                        saida, erro = ("Combinado: a fala vai como nota de voz. Agora escreva o texto.", False) if fala \
+                            else ("Faltou a fala.", True)
                     else:
                         saida, erro = _executar(p.name, p.input or {})
                     chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
@@ -257,4 +542,4 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
             del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
-        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local)
+        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala)

@@ -29,16 +29,17 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import agente_passageiro
+from . import agente_passageiro, voz
 
 # Logger do uvicorn: assim as linhas aparecem no terminal sem configurar nada.
 log = logging.getLogger("uvicorn.error")
@@ -69,6 +70,8 @@ def responder_e_enviar(para: str, texto: str) -> None:
         enviar_texto(para, f"🚌 Busão AÍ recebeu: {texto[:500]}")
         return
     resposta = agente_passageiro.responder(f"wa:{para}", texto)
+    if resposta.audio:
+        enviar_audio(para, resposta.audio)
     if resposta.pedir_localizacao:
         enviar_pedido_localizacao(para, resposta.texto)
     else:
@@ -107,6 +110,8 @@ def mensagens_recebidas(evento: dict) -> list[dict]:
                 elif tipo == "location":
                     loc = msg.get("location", {})
                     texto = f"[localização {loc.get('latitude')},{loc.get('longitude')}]"
+                elif tipo == "audio":
+                    texto = "[áudio]"
                 elif tipo == "interactive":
                     inter = msg.get("interactive", {})
                     escolha = inter.get("button_reply") or inter.get("list_reply") or {}
@@ -120,6 +125,7 @@ def mensagens_recebidas(evento: dict) -> list[dict]:
                     "tipo": tipo,
                     "texto": texto,
                     "phone_number_id": valor.get("metadata", {}).get("phone_number_id"),
+                    "midia_id": msg.get("audio", {}).get("id") if tipo == "audio" else None,
                 })
     return saida
 
@@ -142,6 +148,73 @@ def enviar_pedido_localizacao(para: str, texto: str) -> bool:
                         "action": {"name": "send_location"}},
     }
     return _enviar(para, pedido) or enviar_texto(para, texto)
+
+
+LIMITE_MIDIA = 16 * 1024 * 1024    # áudio do WhatsApp vai até 16 MB
+
+
+def _graph(caminho: str) -> str:
+    return f"https://graph.facebook.com/{_env('WHATSAPP_GRAPH_VERSION', 'v25.0')}/{caminho}"
+
+
+def baixar_midia(midia_id: str) -> bytes:
+    """A Meta dá primeiro uma URL temporária da mídia; o download também exige o token."""
+    cabecalho = {"Authorization": f"Bearer {_env('WHATSAPP_TOKEN')}"}
+    with urllib.request.urlopen(urllib.request.Request(_graph(midia_id), headers=cabecalho), timeout=10) as r:
+        url = json.load(r)["url"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=cabecalho), timeout=30) as r:
+        return r.read(LIMITE_MIDIA + 1)[:LIMITE_MIDIA]
+
+
+def responder_audio(para: str, midia_id: str) -> None:
+    """Áudio que chega: baixa, transcreve e segue como se a pessoa tivesse escrito."""
+    if not agente_passageiro.disponivel():
+        enviar_texto(para, "🚌 Busão AÍ recebeu seu áudio.")
+        return
+    try:
+        texto = voz.transcrever(baixar_midia(midia_id))
+    except (voz.ErroDeVoz, urllib.error.URLError, KeyError, ValueError) as erro:
+        log.warning("Áudio de %s não foi transcrito: %s", _mascara(para), erro)
+        texto = ""
+    if not texto:
+        enviar_texto(para, "Não consegui entender o áudio 😕 Pode mandar de novo ou escrever?")
+        return
+    log.info("Áudio de %s transcrito: %s", _mascara(para), texto[:200])
+    responder_e_enviar(para, f"[áudio] {texto}")
+
+
+def _subir_midia(conteudo: bytes, tipo: str, nome: str) -> str | None:
+    """Sobe um arquivo para a Meta e devolve o id da mídia."""
+    fronteira = uuid.uuid4().hex
+    partes = []
+    for campo, valor in (("messaging_product", "whatsapp"), ("type", tipo)):
+        partes.append(f'--{fronteira}\r\nContent-Disposition: form-data; name="{campo}"\r\n\r\n{valor}\r\n'.encode())
+    partes.append(f'--{fronteira}\r\nContent-Disposition: form-data; name="file"; filename="{nome}"\r\n'
+                  f'Content-Type: {tipo}\r\n\r\n'.encode() + conteudo + b"\r\n")
+    partes.append(f"--{fronteira}--\r\n".encode())
+    pedido = urllib.request.Request(
+        _graph(f"{_env('WHATSAPP_PHONE_NUMBER_ID')}/media"), data=b"".join(partes), method="POST",
+        headers={"Authorization": f"Bearer {_env('WHATSAPP_TOKEN')}",
+                 "Content-Type": f"multipart/form-data; boundary={fronteira}"})
+    try:
+        with urllib.request.urlopen(pedido, timeout=30) as r:
+            return json.load(r)["id"]
+    except urllib.error.HTTPError as erro:
+        log.warning("Meta recusou a mídia: HTTP %s %s", erro.code, erro.read().decode(errors="replace")[:300])
+    except (urllib.error.URLError, KeyError, ValueError) as erro:
+        log.warning("Falha ao subir a mídia: %s", erro)
+    return None
+
+
+def enviar_audio(para: str, ogg: bytes) -> bool:
+    """Manda uma nota de voz (OGG/Opus). Se a Meta não aceitar como nota de voz, vai como arquivo de áudio."""
+    if not _env("WHATSAPP_TOKEN") or not _env("WHATSAPP_PHONE_NUMBER_ID"):
+        return False
+    midia = _subir_midia(ogg, "audio/ogg", "busao-ai.ogg")
+    if not midia:
+        return False
+    return _enviar(para, {"type": "audio", "audio": {"id": midia, "voice": True}}) \
+        or _enviar(para, {"type": "audio", "audio": {"id": midia}})
 
 
 def _enviar(para: str, conteudo: dict) -> bool:
@@ -202,7 +275,10 @@ async def receber(request: Request, tarefas: BackgroundTasks):
             log.info("WhatsApp %s repetido pela Meta: ignorado.", msg["id"])
             continue
         log.info("WhatsApp de %s (%s): %s", _mascara(msg["de"]), msg["tipo"], msg["texto"][:200])
-        tarefas.add_task(responder_e_enviar, msg["de"], msg["texto"])
+        if msg["tipo"] == "audio" and msg["midia_id"]:
+            tarefas.add_task(responder_audio, msg["de"], msg["midia_id"])
+        else:
+            tarefas.add_task(responder_e_enviar, msg["de"], msg["texto"])
 
     # A Meta só precisa do 200 rápido; se demorar, ela reenvia o evento.
     return {"ok": True}
@@ -211,6 +287,9 @@ async def receber(request: Request, tarefas: BackgroundTasks):
 class PerguntaWeb(BaseModel):
     sessao: str = Field(..., min_length=4, max_length=64, description="Id qualquer que identifica a conversa no navegador.")
     mensagem: str = Field(..., min_length=1, max_length=2000)
+    dia: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                               description="Sábado do replay para esta conversa (AAAA-MM-DD), de /v1/replay/dias. "
+                                           "Sem ele, vale o relógio simulado do serviço.")
 
 
 # A conversa pela web é pública. O teto por conversa não segura quem abre muitas
@@ -236,9 +315,33 @@ def conversar(pergunta: PerguntaWeb):
         raise HTTPException(503, "Agente desligado: falta ANTHROPIC_API_KEY no servidor.")
     if not _dentro_do_teto_web():
         raise HTTPException(429, "Muitas conversas nesta hora. Tente de novo daqui a pouco.")
-    r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
+    try:
+        extra = {"dia": pergunta.dia} if pergunta.dia else {}
+        r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem, **extra)
+    except ValueError as erro:
+        raise HTTPException(422, str(erro))
     # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
-    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao}
+    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao, "audio": r.audio is not None}
+
+
+class Velocidade(BaseModel):
+    sessao: str = Field(..., min_length=4, max_length=64)
+    velocidade: int = Field(..., description="1, 2, 5 ou 10")
+
+
+@router.post("/v1/agente/relogio", tags=["agente"], summary="Velocidade do relógio simulado de uma conversa do simulador")
+def velocidade_do_relogio(pedido: Velocidade):
+    try:
+        agente_passageiro.mudar_velocidade(f"web:{pedido.sessao}", pedido.velocidade)
+    except ValueError as erro:
+        raise HTTPException(422, str(erro))
+    return {"velocidade": pedido.velocidade}
+
+
+@router.get("/v1/replay/dias", tags=["agente"], summary="Os sábados que o replay tem, para escolher no simulador")
+def dias_do_replay():
+    """As datas são as dos arquivos da organização, que trocou as datas reais dos casos."""
+    return {"dias": agente_passageiro.dias_do_replay()}
 
 
 PAGINA_CHAT = Path(__file__).with_name("chat.html")
@@ -281,5 +384,19 @@ def listar_conversas(request: Request, id: Optional[str] = None):
         ident = c["id"]
         if canal == "wa" and not _acesso_local(request):
             ident = "wa:" + hashlib.sha256(quem.encode()).hexdigest()[:12]
-        saida.append({"id": ident, "canal": canal, "rotulo": rotulo, "mensagens": c["mensagens"]})
+        saida.append({"id": ident, "canal": canal, "rotulo": rotulo, "dia": c.get("dia"), "relogio": c.get("relogio"),
+                      "mensagens": c["mensagens"]})
     return {"conversas": saida}
+
+
+@router.get("/v1/agente/audios/{audio_id}", include_in_schema=False)
+def ouvir_audio(audio_id: str):
+    """A nota de voz que o agente mandou, para a tela /chat tocar.
+
+    Pública como a tela: o id é aleatório (128 bits) e só aparece nas conversas que
+    quem pede já pode ver em /v1/agente/conversas.
+    """
+    ogg = agente_passageiro.audio(audio_id)
+    if ogg is None:
+        raise HTTPException(404, "Áudio não está mais na memória.")
+    return Response(ogg, media_type="audio/ogg")
