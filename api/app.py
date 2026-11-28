@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from nucleo.pedidos import COLUNAS_ENTREGA
 from nucleo.tempo import epoch, iso
 
-from . import config
+from . import config, whatsapp
 from .servico import NaoEncontrado, SemDados, Servico, obter_servico
 
 LOTE_MAX_BYTES = 8 * 1024 * 1024
@@ -29,6 +29,7 @@ app = FastAPI(
         "medido antes de `em` e recebido em um minuto anterior a `em`."
     ),
 )
+app.include_router(whatsapp.router)
 
 
 @app.exception_handler(NaoEncontrado)
