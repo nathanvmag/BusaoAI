@@ -1,0 +1,201 @@
+"""Agente do passageiro: entende a mensagem (WhatsApp ou web) e responde com as ferramentas da API.
+
+O laço é o da Messages API com ferramentas: o Claude escolhe quais consultas fazer,
+o serviço as executa aqui mesmo (sem HTTP) e o Claude escreve a resposta. Cada
+conversa guarda o próprio histórico em memória, só acrescentando mensagens.
+
+Variáveis de ambiente:
+
+| Variável                   | Para quê                                                   |
+| -------------------------- | ---------------------------------------------------------- |
+| ANTHROPIC_API_KEY          | Chave da API do Claude. Sem ela, o agente fica desligado   |
+| AGENTE_MODELO              | Modelo (padrão claude-sonnet-5-5)                            |
+| AGENTE_RESPOSTAS_POR_HORA  | Teto de respostas por conversa por hora (padrão 30)        |
+"""
+import json
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime
+
+import anthropic
+
+from . import ferramentas
+from .servico import NaoEncontrado, SemDados
+
+log = logging.getLogger("uvicorn.error")
+
+MAX_PASSOS = 8              # chamadas ao modelo por mensagem do passageiro
+MAX_MENSAGENS = 60          # depois disso a conversa recomeça do zero
+OCIOSA_S = 30 * 60          # conversa parada por mais que isso também recomeça
+LIMITE_WHATSAPP = 3500      # o WhatsApp aceita até 4096 caracteres por mensagem
+
+
+def _modelo() -> str:
+    return os.environ.get("AGENTE_MODELO", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5"
+
+
+def disponivel() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip() or os.environ.get("ANTHROPIC_AUTH_TOKEN", "").strip())
+
+
+def _sistema() -> str:
+    em = ferramentas.agora()
+    data = datetime.fromtimestamp(em, ferramentas.RIO).strftime("%d/%m/%Y")
+    return f"""Você é o BUSÃO, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp.
+
+Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora (demonstração do hackathon). Fale "agora" normalmente; só explique a reprodução se perguntarem.
+
+O que você faz, sempre com as ferramentas:
+- Quando passa o ônibus num ponto: ache o ponto (buscar_pontos), depois proximos_onibus.
+- Onde estão os ônibus de uma linha: onibus_da_linha.
+- Como ir de A para B: buscar_pontos na origem e no destino (por coordenada quando tiver), depois linhas_entre com esses stop_ids. Combine com proximos_onibus no ponto de embarque da melhor opção para dizer quando passa.
+- Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
+- Linhas de um bairro: buscar_linhas.
+
+Regras:
+- Todo horário, minuto, número de ônibus ou de paradas da resposta precisa ter vindo de uma ferramenta. Nunca estime de cabeça. Se a ferramenta não trouxe, diga que não há dado agora.
+- A localização compartilhada chega como "[localização lat,lon]": use essas coordenadas em buscar_pontos. Ela vale para o resto da conversa como "onde a pessoa está".
+- Quando pedir a localização: só quando a ORIGEM não foi dita e ainda não há localização nesta conversa. Exemplos: "como vou para a Central?", "quando passa ônibus aqui?", "tem ônibus perto de mim?", "qual ônibus pego pra Copacabana?". Aí chame pedir_localizacao e pergunte numa linha onde a pessoa está (ou que mande a localização pelo botão). Não responda a rota antes disso.
+- Quando NÃO pedir: se a pessoa disse os dois lugares ("de Copacabana para a Central", "do Maracanã até a Tijuca") ou o lugar da pergunta ("quando passa o 371 no Maracanã"). Responda direto. Use coordenadas aproximadas que você conheça só para buscar pontos e diga o nome do ponto de embarque escolhido.
+- Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
+- Para o destino, um bairro basta: procure pontos perto do centro dele.
+- Se faltar a linha ou o destino, pergunte de forma curta.
+- Responda em português do Brasil, curto, no estilo WhatsApp: no máximo 6 linhas, sem tabelas nem títulos. Negrito do WhatsApp é com UM asterisco de cada lado (*371*, *11:14*); nunca use dois asteriscos.
+- Ao responder "oi" ou uma primeira mensagem vaga: apresente-se em 2 linhas e dê 3 exemplos do que a pessoa pode pedir.
+- Ainda não existe: acompanhar linhas com avisos automáticos e rotas com baldeação. Diga que estão a caminho.
+- Assunto fora de ônibus no Rio: diga com gentileza que só ajuda com ônibus."""
+
+
+PEDIR_LOCALIZACAO = {
+    "name": "pedir_localizacao",
+    "description": (
+        "Envia junto com a sua resposta o botão 'Enviar localização' do WhatsApp, para a pessoa mandar onde está "
+        "com um toque. Use só quando a origem da pessoa não foi dita (ex.: 'como vou para a Central?', 'quando passa "
+        "ônibus aqui?') e ainda não há localização na conversa. Se ela disse de onde sai, não use. "
+        "Depois de chamar, termine com uma pergunta curta pedindo a localização ou uma referência."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+}
+
+FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO]
+
+
+@dataclass
+class Resposta:
+    texto: str
+    pedir_localizacao: bool = False
+
+
+class _Conversa:
+    def __init__(self):
+        self.mensagens = []
+        self.ultima = 0.0
+        self.respostas = []          # instantes das respostas, para o teto por hora
+        self.trava = threading.Lock()
+
+
+_conversas: dict[str, _Conversa] = {}
+_trava_global = threading.Lock()
+_cliente = None
+
+
+def _obter_cliente():
+    global _cliente
+    if _cliente is None:
+        _cliente = anthropic.Anthropic(timeout=60.0, max_retries=2)
+    return _cliente
+
+
+def _conversa(conversa_id: str) -> _Conversa:
+    with _trava_global:
+        c = _conversas.get(conversa_id)
+        if c is None:
+            c = _conversas[conversa_id] = _Conversa()
+        return c
+
+
+def _executar(nome: str, entrada: dict):
+    """Roda uma ferramenta e devolve (texto, deu_erro)."""
+    funcao = ferramentas.FUNCOES.get(nome)
+    if funcao is None:
+        return f"Ferramenta {nome!r} não existe.", True
+    try:
+        return json.dumps(funcao(**entrada), ensure_ascii=False), False
+    except (NaoEncontrado, TypeError, ValueError) as erro:
+        return f"Erro: {erro}", True
+    except SemDados as erro:
+        return f"Serviço sem dados: {erro}", True
+
+
+def _texto(conteudo) -> str:
+    return "\n".join(b.text for b in conteudo if getattr(b, "type", None) == "text").strip()
+
+
+def responder(conversa_id: str, mensagem: str) -> Resposta:
+    """Uma mensagem do passageiro entra, uma resposta pronta para enviar sai."""
+    if not disponivel():
+        return Resposta("O assistente está desligado agora (sem chave da API do Claude).")
+    c = _conversa(conversa_id)
+    with c.trava:
+        agora = time.time()
+        c.respostas = [t for t in c.respostas if agora - t < 3600]
+        teto = int(os.environ.get("AGENTE_RESPOSTAS_POR_HORA", "30") or 30)
+        if len(c.respostas) >= teto:
+            return Resposta("Você chegou ao limite de perguntas desta hora. Tente de novo daqui a pouco. 🚌")
+        if agora - c.ultima > OCIOSA_S or len(c.mensagens) > MAX_MENSAGENS:
+            c.mensagens = []
+        c.ultima = agora
+        c.respostas.append(agora)
+
+        inicio = len(c.mensagens)
+        c.mensagens.append({"role": "user", "content": mensagem[:2000]})
+        chamadas = []
+        pedir_local = False
+        try:
+            for _ in range(MAX_PASSOS):
+                resposta = _obter_cliente().beta.messages.create(
+                    model=_modelo(),
+                    max_tokens=4000,
+                    system=_sistema(),
+                    tools=FERRAMENTAS,
+                    messages=c.mensagens,
+                    output_config={"effort": "low"},
+                    cache_control={"type": "ephemeral"},
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
+                )
+                c.mensagens.append({"role": "assistant", "content": resposta.content})
+
+                if resposta.stop_reason == "refusal":
+                    texto = "Não consigo ajudar com isso. Posso te dizer quando passa um ônibus ou como chegar a algum lugar. 🚌"
+                    break
+                if resposta.stop_reason == "pause_turn":
+                    continue
+                pedidos = [b for b in resposta.content if b.type == "tool_use"]
+                if resposta.stop_reason != "tool_use" or not pedidos:
+                    texto = _texto(resposta.content) or "Não entendi. Pode repetir de outro jeito?"
+                    break
+
+                resultados = []
+                for p in pedidos:
+                    if p.name == PEDIR_LOCALIZACAO["name"]:
+                        pedir_local = True
+                        saida, erro = "Combinado: o botão 'Enviar localização' vai junto com a sua resposta.", False
+                    else:
+                        saida, erro = _executar(p.name, p.input or {})
+                    chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
+                    resultados.append({"type": "tool_result", "tool_use_id": p.id, "content": saida, "is_error": erro})
+                c.mensagens.append({"role": "user", "content": resultados})
+            else:
+                texto = "Essa ficou complicada. Pode me perguntar por partes?"
+                c.mensagens = []          # o histórico terminou com ferramentas pendentes
+            log.info("Agente [%s] %d passo(s): %s", conversa_id[-6:], len(chamadas), "; ".join(chamadas) or "sem ferramentas")
+        except anthropic.APIError as erro:
+            log.warning("Agente falhou na API do Claude: %s", erro)
+            del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
+            return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
+
+        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local)

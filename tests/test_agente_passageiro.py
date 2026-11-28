@@ -1,0 +1,135 @@
+"""Agente do passageiro: o laço de ferramentas com um cliente falso e as ferramentas nos dados reais."""
+from types import SimpleNamespace as NS
+
+import pytest
+
+from api import agente_passageiro as agente
+from api import config, ferramentas
+
+tem_dados = all(c.is_file() for c in config.TABELAS.values())
+precisa_dados = pytest.mark.skipif(not tem_dados, reason="tabelas do modelo ausentes")
+
+
+class ClienteFalso:
+    """Devolve as respostas roteirizadas, uma por chamada, e guarda o que recebeu."""
+
+    def __init__(self, respostas):
+        self.respostas = list(respostas)
+        self.pedidos = []
+        self.beta = NS(messages=NS(create=self._criar))
+
+    def _criar(self, **kwargs):
+        self.pedidos.append({**kwargs, "messages": list(kwargs["messages"])})
+        return self.respostas.pop(0)
+
+
+def _texto(t):
+    return NS(type="text", text=t)
+
+
+def _ferramenta(id_, nome, entrada):
+    return NS(type="tool_use", id=id_, name=nome, input=entrada)
+
+
+@pytest.fixture
+def ligado(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    agente._conversas.clear()
+
+
+def test_laco_executa_a_ferramenta_e_devolve_o_texto_final(ligado, monkeypatch):
+    monkeypatch.setitem(ferramentas.FUNCOES, "onibus_da_linha", lambda linha: {"linha": linha, "total_em_circulacao": 26})
+    falso = ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "onibus_da_linha", {"linha": "371"})]),
+        NS(stop_reason="end_turn", content=[_texto("A *371* tem 26 ônibus rodando.")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+
+    assert agente.responder("wa:1", "quantos 371 tem rodando?") == agente.Resposta("A *371* tem 26 ônibus rodando.")
+    segundo = falso.pedidos[1]["messages"]
+    resultado = segundo[-1]["content"][0]
+    assert resultado["tool_use_id"] == "t1" and '"total_em_circulacao": 26' in resultado["content"]
+    assert resultado["is_error"] is False
+    assert falso.pedidos[0]["model"] == "claude-sonnet-5-5"
+
+
+def test_erro_da_ferramenta_volta_para_o_modelo_como_erro(ligado, monkeypatch):
+    falso = ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "ferramenta_que_nao_existe", {})]),
+        NS(stop_reason="end_turn", content=[_texto("Não achei.")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    assert agente.responder("wa:2", "?").texto == "Não achei."
+    assert falso.pedidos[1]["messages"][-1]["content"][0]["is_error"] is True
+
+
+def test_historico_continua_na_mensagem_seguinte(ligado, monkeypatch):
+    falso = ClienteFalso([
+        NS(stop_reason="end_turn", content=[_texto("Oi! Sou o BUSÃO.")]),
+        NS(stop_reason="end_turn", content=[_texto("Qual ponto?")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    agente.responder("wa:3", "oi")
+    agente.responder("wa:3", "quando passa o 474?")
+    assert [m["role"] for m in falso.pedidos[1]["messages"]] == ["user", "assistant", "user"]
+
+
+def test_teto_por_hora(ligado, monkeypatch):
+    monkeypatch.setenv("AGENTE_RESPOSTAS_POR_HORA", "1")
+    monkeypatch.setattr(agente, "_cliente", ClienteFalso([NS(stop_reason="end_turn", content=[_texto("ok")])]))
+    assert agente.responder("wa:4", "a").texto == "ok"
+    assert "limite" in agente.responder("wa:4", "b").texto
+
+
+def test_sem_chave_nao_chama_a_api(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    assert "desligado" in agente.responder("wa:5", "oi").texto
+
+
+def test_pedir_localizacao_marca_a_resposta_para_levar_o_botao(ligado, monkeypatch):
+    falso = ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "pedir_localizacao", {})]),
+        NS(stop_reason="end_turn", content=[_texto("Em que parte de Copacabana você está?")]),
+    ])
+    monkeypatch.setattr(agente, "_cliente", falso)
+    r = agente.responder("wa:6", "quando passa ônibus em Copacabana?")
+    assert r == agente.Resposta("Em que parte de Copacabana você está?", pedir_localizacao=True)
+    assert falso.pedidos[1]["messages"][-1]["content"][0]["is_error"] is False
+    assert any(t["name"] == "pedir_localizacao" for t in falso.pedidos[0]["tools"])
+
+
+@precisa_dados
+def test_busca_por_nome_ignora_acento_e_caixa():
+    pontos = ferramentas.buscar_pontos(texto="CENTRAL do brasil")["pontos"]
+    assert pontos and pontos[0]["nome"] == "Central do Brasil"
+
+
+@precisa_dados
+def test_busca_por_coordenada_ordena_pela_distancia():
+    pontos = ferramentas.buscar_pontos(lat=-22.9711, lon=-43.1823, limite=5)["pontos"]
+    distancias = [p["distancia_m"] for p in pontos]
+    assert distancias == sorted(distancias) and distancias[0] < 300
+
+
+@precisa_dados
+def test_linhas_entre_acha_a_linha_que_passa_nos_dois_pontos():
+    pontos = ferramentas.obter_servico().tracado(ferramentas.obter_servico().roteiro.por_servico["371"][0])["pontos"]
+    origem, destino = pontos[2]["stop_id"], pontos[10]["stop_id"]
+    shape_id = ferramentas.obter_servico().roteiro.por_servico["371"][0]
+    destino_do_tracado = ferramentas.obter_servico().roteiro.tracados[shape_id].destino
+    ida = ferramentas.linhas_entre([origem], [destino])["opcoes"]
+    assert any(o["linha"] == "371" and o["destino"] == destino_do_tracado and o["viagem_min"] > 0 for o in ida)
+    # No sentido contrário, este traçado não serve: o destino vem antes da origem.
+    volta = ferramentas.linhas_entre([destino], [origem])["opcoes"]
+    assert not any(o["linha"] == "371" and o["destino"] == destino_do_tracado for o in volta)
+
+
+@precisa_dados
+def test_linhas_entre_considera_os_pontos_ao_redor_do_destino():
+    # "Central do Brasil" por nome é um ponto só; a linha 100 para num ponto vizinho.
+    copacabana = [p["stop_id"] for p in ferramentas.buscar_pontos(lat=-22.9711, lon=-43.1823, limite=5)["pontos"]]
+    central = [p["stop_id"] for p in ferramentas.buscar_pontos(texto="Central do Brasil")["pontos"]]
+    opcoes = ferramentas.linhas_entre(copacabana, central)["opcoes"]
+    assert any(o["linha"] == "100" for o in opcoes)
+    assert all(o["caminhada_m"] <= 2 * ferramentas.RAIO_CAMINHADA_M for o in opcoes)

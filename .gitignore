@@ -1,3 +1,13 @@
-.env
-data/
+.venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+.env
+.DS_Store
+.claude/
+
+# Dados: os brutos da organização, a validação e o estado local ficam fora do Git.
+# As tabelas de data/modelo e data/replay entram, porque o serviço e a imagem Docker precisam delas.
+data/bruto/
+data/validacao/
+data/estado/

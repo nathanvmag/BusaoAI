@@ -8,9 +8,11 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 
 | Arquivo | O que responde |
 | --- | --- |
+| [estado-atual.md](estado-atual.md) | O que já está pronto, o que falta e quem está em qual branch |
 | [regras-do-hackathon.md](regras-do-hackathon.md) | O que é obrigatório, o que desclassifica, prazos e como a nota é calculada |
 | [api-e-dados.md](api-e-dados.md) | Como os dados são tratados, quais tabelas existem e quais rotas a API expõe |
 | [agente.md](agente.md) | Os dois agentes (investigador e passageiro), as ferramentas, onde o humano entra e como é medido |
+| [validacao.md](validacao.md) | Como a previsão e a API foram validadas, os números e os limites |
 | [infra.md](infra.md) | A stack, o que roda no contêiner, onde ficam os dados e como é o deploy |
 | [escopo-produto.md](escopo-produto.md) | A ideia do BUSÃO: chatbot no WhatsApp e app web com mapa |
 | [produto-x-api.md](produto-x-api.md) | Se o plano da API atende ao produto, o que falta e como entra o tempo real |
@@ -23,7 +25,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 | Trilha Prefeitura do Rio | Problema de dados com nota objetiva; três do time são de dados |
 | Um serviço Python só, em Docker | Scripts da organização são Python; modelo e API no mesmo processo; uma stack e um deploy |
 | Parquet com DuckDB para os dados do modelo | Só leitura, consulta SQL sobre arquivo, pouca memória |
-| Postgres só para o estado | Eventos, triagens, decisões e assinaturas precisam sobreviver a um reinício |
+| SQLite para o estado, por enquanto | Triagens e decisões precisam sobreviver a um reinício; um arquivo num volume resolve hoje. Postgres fica para quando houver assinaturas de usuário |
 | Sem PHP ou Node hoje | Uma segunda stack não rende ponto e dobra o deploy |
 | Uma função `prever` para a API e para o CSV | A API e a entrega nunca divergem |
 | Detector por regras, triagem com modelo de linguagem | Atende ao pedido de "modelo diferente" da Prefeitura |
@@ -41,7 +43,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 
 ## Em aberto
 
-- A nota do método por trechos ainda não foi medida.
+- A nota real nos casos de entrega: o gabarito fica com os jurados. Fora da amostra, a previsão faz 77,4%.
 - Onde fazer o deploy.
 - Onde entra o operador humano, já que o produto é voltado ao passageiro e o Nível 3 pede revisão humana.
 - Caminho de teste para os jurados pela web, sem depender do WhatsApp.

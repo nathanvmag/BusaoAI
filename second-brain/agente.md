@@ -81,7 +81,7 @@ Uma triagem, com as colunas de `referencias/modelo-decisoes.csv`.
 
 | Campo | Quem preenche | Exemplo |
 | --- | --- | --- |
-| `avaliado_em`, `modelo_triagem` | Agente | `claude-opus-5-5` |
+| `avaliado_em`, `modelo_triagem` | Agente | `claude-sonnet-5-5` |
 | `confianca_triagem` | Agente | `0.80` |
 | `recomendacao` | Agente | `avisar` ou `nao_avisar`; numa denúncia, `registrar` ou `inconclusiva` |
 | `texto_sugerido` | Agente | "Linha 371 sentido Praça Seca com intervalo acima do normal. Próximo ônibus em 6 min no ponto Albano." |
@@ -215,13 +215,14 @@ As notas do time falam em "agentes ativando outros agentes", com um agente para 
 
 ## Escolha técnica
 
-- **Onde roda:** no próprio serviço Python do time, com a API de mensagens do Claude e uso de ferramentas (tool runner do SDK). O laço fica no repositório, onde os jurados leem. A alternativa seria o Managed Agents, em que a Anthropic hospeda o laço; o time preferiu um serviço só, com o laço visível.
-- **Modelo:** `claude-opus-5-5` nos dois agentes. O controle de profundidade é o `effort`:
+- **Onde roda:** no próprio serviço Python do time, com a API de mensagens do Claude e uso de ferramentas. O laço fica no repositório, onde os jurados leem.
+- **Modelo:** `claude-sonnet-5-5` nos dois agentes. Dá para trocar por variável de ambiente: `MODELO_TRIAGEM` e `AGENTE_MODELO`. O controle de profundidade é o `effort`:
   - agente do passageiro em `low`, para responder rápido no WhatsApp;
-  - investigador em `high`, porque é onde a decisão pesa.
+  - investigador em `medium`.
 - **Saída do investigador:** estruturada e validada por esquema, com os campos da tabela "O que sai". Assim o `decisoes.csv` nunca recebe uma linha quebrada.
-- **Recusas do modelo:** tratar `stop_reason: "refusal"` e ligar o fallback do lado do servidor (`fallbacks: "default"`).
-- **WhatsApp:** a Twilio espera a resposta do webhook em poucos segundos. O servidor responde na hora e manda a resposta do agente depois, numa mensagem separada.
+- **Recusas do modelo:** se o modelo recusar um pedido por política, a API refaz a chamada num modelo substituto (`fallbacks: "default"`).
+- **Custo estimado:** cerca de US$ 0,09 por triagem (aproximadamente 30 mil tokens de entrada e 2,5 mil de saída). É estimativa, ainda não medida. O orçamento do time é de US$ 100.
+- **WhatsApp:** pela Cloud API da Meta. O webhook precisa responder rápido, então a resposta do agente vai numa mensagem separada.
 - **Chaves:** `ANTHROPIC_API_KEY` e `TOMTOM_API_KEY` ficam em variável de ambiente no deploy, nunca no repositório, que é público.
 - **Ao implementar,** seguir a documentação do SDK em vez de escrever as chamadas de memória.
 
@@ -241,4 +242,24 @@ As notas do time falam em "agentes ativando outros agentes", com um agente para 
 
 ## Estado
 
-Desenho pronto. Nada implementado ainda.
+Implementado e testado com um modelo simulado: 63 testes cobrem as ferramentas, o laço, o registro e as rotas. Ainda não rodou com o modelo de verdade, porque depende da chave da API no serviço. O `decisoes.csv` sai de `GET /v1/decisoes.csv` depois que uma pessoa decidir os alertas.
+
+Onde está cada parte:
+
+| Arquivo | Papel |
+| --- | --- |
+| `agente/ferramentas.py` | As sete consultas, presas à linha e ao instante do evento |
+| `agente/triagem.py` | O laço do agente, o texto de instrução e a validação da resposta |
+| `agente/registro.py` | Triagens e decisões em SQLite, a fila do operador e a concordância |
+| `api/app.py` | Rotas `/v1/triagens`, `/v1/triagens/{id}/decisao`, `/v1/decisoes/resumo` e `/v1/decisoes.csv` |
+
+Diferenças em relação ao desenho acima:
+
+- São sete ferramentas: entrou `consultar_intervalos`, que resume a linha por sentido.
+- O estado fica em SQLite, não em Postgres: um arquivo, sem servidor para subir. No deploy ele mora num volume.
+- Se o modelo recusar um pedido por política, a API refaz a chamada num modelo substituto. Desliga com `TRIAGEM_FALLBACK=0`.
+- O agente do passageiro já existe, no WhatsApp e em `POST /v1/agente/conversa`, com seis ferramentas próprias. Ver [estado-atual.md](estado-atual.md).
+- Do desenho, ainda faltam:
+  - as ferramentas `consultar_transito`, `consultar_incidentes`, `consultar_chuva` e `consultar_feriado`;
+  - as assinaturas (`gerenciar_assinaturas`);
+  - a denúncia de "passou direto" (`registrar_denuncia`) e o tipo de caso `denuncia_passou_direto` no investigador.

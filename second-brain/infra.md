@@ -10,7 +10,7 @@ Um serviço Python só, empacotado em Docker. Nada de segunda linguagem.
 | Servidor web | FastAPI com Uvicorn | Rotas `/v1/...` e a página de teste dos jurados |
 | Dados do modelo | Arquivos Parquet lidos com DuckDB | Roteiro, tempos por trecho e GPS do replay. Só leitura |
 | Estado do sistema | Postgres | O que nasce em produção: eventos, triagens, decisões e assinaturas |
-| Agente | API do Claude, modelo `claude-opus-5-5` | Triagem dos alertas |
+| Agente | API do Claude, modelo `claude-sonnet-5-5` | Triagem dos alertas |
 | Empacotamento | Docker | A mesma imagem roda no notebook e no deploy |
 | Deploy | Plataforma que publica a partir do Dockerfile do repositório | Um push no `main` publica |
 
@@ -120,12 +120,20 @@ CMD ["sh", "-c", "uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-8000}"]
 
 ## Deploy
 
-1. Ligar o repositório do GitHub a uma plataforma que constrói a partir do Dockerfile (Railway, Render ou Fly).
-2. Criar um Postgres gerenciado na mesma plataforma e copiar a `DATABASE_URL`.
-3. Cadastrar as variáveis de ambiente no painel.
-4. Cada push no `main` publica uma versão nova.
+Decisão: servidor próprio na Hostinger, com acesso por SSH e publicação automática a cada push no `main`.
 
-Escolher a plataforma na hora, conferindo se o plano disponível aguenta a memória do serviço e mantém o serviço acordado até o fim da avaliação.
+1. O servidor roda Docker e Docker Compose: o serviço e o Postgres, os mesmos dois contêineres do notebook.
+2. Um fluxo do GitHub Actions entra por SSH, atualiza o código e reconstrói os contêineres.
+3. A chave SSH, a chave da API do Claude e as demais variáveis ficam nos segredos do repositório no GitHub, nunca em arquivo.
+4. Um domínio ou IP com HTTPS aponta para o serviço.
+
+Pontos a confirmar antes de montar:
+
+- O plano precisa ser um VPS. Hospedagem compartilhada não roda Docker nem um serviço Python de longa duração.
+- A porta do serviço precisa estar liberada, de preferência atrás de um proxy com HTTPS.
+- O serviço tem de ficar no ar até o fim da avaliação dos jurados.
+
+Fica para depois do modelo, mas não para a última hora: as regras desclassificam entrega sem deploy funcional às 17h30.
 
 ## Replay e ao vivo
 

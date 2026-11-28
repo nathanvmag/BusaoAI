@@ -1,0 +1,220 @@
+"""Webhook do WhatsApp (Cloud API da Meta).
+
+A Meta chama esta rota de duas formas:
+
+- GET, uma vez, quando a URL é cadastrada no painel do app. Ela manda
+  hub.mode=subscribe, hub.verify_token e hub.challenge; respondemos o
+  challenge em texto puro se o token bater com WHATSAPP_VERIFY_TOKEN.
+- POST, a cada evento (mensagem recebida, status de entrega). O corpo vem
+  assinado com o App Secret no cabeçalho X-Hub-Signature-256.
+
+Por enquanto o robô só confirma o recebimento ("eco"), para provar o circuito
+de ponta a ponta. A conversa de verdade entra depois.
+
+Variáveis de ambiente (lidas a cada chamada, então os testes podem trocá-las):
+
+| Variável                   | Para quê                                              |
+| -------------------------- | ----------------------------------------------------- |
+| WHATSAPP_VERIFY_TOKEN      | Texto nosso, o mesmo digitado no painel da Meta       |
+| META_APP_SECRET            | Confere a assinatura dos POSTs. Sem ele, não confere  |
+| WHATSAPP_TOKEN             | Token de acesso para responder. Sem ele, não responde |
+| WHATSAPP_PHONE_NUMBER_ID   | Número que envia as respostas                         |
+| WHATSAPP_GRAPH_VERSION     | Versão da Graph API (padrão v25.0)                    |
+"""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import urllib.error
+import urllib.request
+
+from collections import OrderedDict
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+
+from . import agente_passageiro
+
+# Logger do uvicorn: assim as linhas aparecem no terminal sem configurar nada.
+log = logging.getLogger("uvicorn.error")
+
+router = APIRouter(tags=["WhatsApp"])
+
+ROTA = "/webhooks/whatsapp"
+
+# A Meta reenvia o mesmo evento quando demora a receber o 200: guardamos os ids já vistos.
+_vistas: "OrderedDict[str, None]" = OrderedDict()
+_MAX_VISTAS = 2000
+
+
+def ja_vista(msg_id: str) -> bool:
+    if not msg_id:
+        return False
+    if msg_id in _vistas:
+        return True
+    _vistas[msg_id] = None
+    while len(_vistas) > _MAX_VISTAS:
+        _vistas.popitem(last=False)
+    return False
+
+
+def responder_e_enviar(para: str, texto: str) -> None:
+    """Com o agente ligado, ele responde; sem ele, o eco prova que o circuito funciona."""
+    if not agente_passageiro.disponivel():
+        enviar_texto(para, f"🚌 Busão recebeu: {texto[:500]}")
+        return
+    resposta = agente_passageiro.responder(f"wa:{para}", texto)
+    if resposta.pedir_localizacao:
+        enviar_pedido_localizacao(para, resposta.texto)
+    else:
+        enviar_texto(para, resposta.texto)
+
+
+def _env(nome: str, padrao: str = "") -> str:
+    return os.environ.get(nome, padrao).strip()
+
+
+def _mascara(numero: str) -> str:
+    """Mostra só o fim do telefone no log."""
+    return f"…{numero[-4:]}" if numero else "?"
+
+
+def assinatura_valida(corpo: bytes, cabecalho: str, segredo: str) -> bool:
+    if not cabecalho or not cabecalho.startswith("sha256="):
+        return False
+    esperado = hmac.new(segredo.encode(), corpo, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(cabecalho.removeprefix("sha256="), esperado)
+
+
+def mensagens_recebidas(evento: dict) -> list[dict]:
+    """Tira do evento da Meta só as mensagens que chegaram (ignora status de entrega)."""
+    saida = []
+    for entrada in evento.get("entry", []):
+        for mudanca in entrada.get("changes", []):
+            if mudanca.get("field") != "messages":
+                continue
+            valor = mudanca.get("value", {})
+            nomes = {c.get("wa_id"): c.get("profile", {}).get("name") for c in valor.get("contacts", [])}
+            for msg in valor.get("messages", []):
+                tipo = msg.get("type")
+                if tipo == "text":
+                    texto = msg.get("text", {}).get("body", "")
+                elif tipo == "location":
+                    loc = msg.get("location", {})
+                    texto = f"[localização {loc.get('latitude')},{loc.get('longitude')}]"
+                elif tipo == "interactive":
+                    inter = msg.get("interactive", {})
+                    escolha = inter.get("button_reply") or inter.get("list_reply") or {}
+                    texto = escolha.get("title", "[interativo]")
+                else:
+                    texto = f"[{tipo}]"
+                saida.append({
+                    "id": msg.get("id"),
+                    "de": msg.get("from", ""),
+                    "nome": nomes.get(msg.get("from")),
+                    "tipo": tipo,
+                    "texto": texto,
+                    "phone_number_id": valor.get("metadata", {}).get("phone_number_id"),
+                })
+    return saida
+
+
+def enviar_texto(para: str, texto: str) -> bool:
+    return _enviar(para, {"type": "text", "text": {"body": texto}})
+
+
+LIMITE_CORPO_INTERATIVO = 1024
+
+
+def enviar_pedido_localizacao(para: str, texto: str) -> bool:
+    """Manda o texto com o botão 'Enviar localização'. Se a Meta recusar, manda só o texto."""
+    if len(texto) > LIMITE_CORPO_INTERATIVO:
+        enviar_texto(para, texto)
+        texto = "Toque no botão para mandar onde você está:"
+    pedido = {
+        "type": "interactive",
+        "interactive": {"type": "location_request_message", "body": {"text": texto},
+                        "action": {"name": "send_location"}},
+    }
+    return _enviar(para, pedido) or enviar_texto(para, texto)
+
+
+def _enviar(para: str, conteudo: dict) -> bool:
+    """Manda uma mensagem pela Cloud API. Erros vão para o log, não derrubam o webhook."""
+    token = _env("WHATSAPP_TOKEN")
+    numero_id = _env("WHATSAPP_PHONE_NUMBER_ID")
+    if not token or not numero_id:
+        log.info("Sem WHATSAPP_TOKEN ou WHATSAPP_PHONE_NUMBER_ID: resposta não enviada.")
+        return False
+    versao = _env("WHATSAPP_GRAPH_VERSION", "v25.0")
+    corpo = json.dumps({"messaging_product": "whatsapp", "recipient_type": "individual", "to": para, **conteudo}).encode()
+    pedido = urllib.request.Request(
+        f"https://graph.facebook.com/{versao}/{numero_id}/messages",
+        data=corpo,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(pedido, timeout=10) as resposta:
+            log.info("Resposta (%s) enviada para %s (HTTP %s).", conteudo["type"], _mascara(para), resposta.status)
+            return True
+    except urllib.error.HTTPError as erro:
+        log.warning("Meta recusou o envio (%s) para %s: HTTP %s %s", conteudo["type"],
+                    _mascara(para), erro.code, erro.read().decode(errors="replace")[:500])
+    except urllib.error.URLError as erro:
+        log.warning("Falha de rede ao enviar para %s: %s", _mascara(para), erro.reason)
+    return False
+
+
+@router.get(ROTA, response_class=PlainTextResponse, summary="Verificação da URL pela Meta")
+def verificar(request: Request):
+    p = request.query_params
+    esperado = _env("WHATSAPP_VERIFY_TOKEN")
+    if not esperado:
+        raise HTTPException(503, "WHATSAPP_VERIFY_TOKEN não configurado.")
+    if p.get("hub.mode") == "subscribe" and hmac.compare_digest(p.get("hub.verify_token", ""), esperado):
+        return p.get("hub.challenge", "")
+    raise HTTPException(403, "Token de verificação não confere.")
+
+
+@router.post(ROTA, summary="Eventos do WhatsApp enviados pela Meta")
+async def receber(request: Request, tarefas: BackgroundTasks):
+    corpo = await request.body()
+    segredo = _env("META_APP_SECRET")
+    if segredo:
+        if not assinatura_valida(corpo, request.headers.get("X-Hub-Signature-256", ""), segredo):
+            raise HTTPException(401, "Assinatura inválida.")
+    else:
+        log.warning("META_APP_SECRET vazio: assinatura do webhook NÃO conferida.")
+
+    try:
+        evento = json.loads(corpo or b"{}")
+    except json.JSONDecodeError:
+        raise HTTPException(400, "Corpo não é JSON.")
+
+    for msg in mensagens_recebidas(evento):
+        if ja_vista(msg["id"]):
+            log.info("WhatsApp %s repetido pela Meta: ignorado.", msg["id"])
+            continue
+        log.info("WhatsApp de %s (%s): %s", _mascara(msg["de"]), msg["tipo"], msg["texto"][:200])
+        tarefas.add_task(responder_e_enviar, msg["de"], msg["texto"])
+
+    # A Meta só precisa do 200 rápido; se demorar, ela reenvia o evento.
+    return {"ok": True}
+
+
+class PerguntaWeb(BaseModel):
+    sessao: str = Field(..., min_length=4, max_length=64, description="Id qualquer que identifica a conversa no navegador.")
+    mensagem: str = Field(..., min_length=1, max_length=2000)
+
+
+@router.post("/v1/agente/conversa", tags=["agente"], summary="Conversa com o agente do passageiro, sem WhatsApp")
+def conversar(pergunta: PerguntaWeb):
+    """O mesmo agente do WhatsApp, para testar pelo navegador ou por curl."""
+    if not agente_passageiro.disponivel():
+        raise HTTPException(503, "Agente desligado: falta ANTHROPIC_API_KEY no servidor.")
+    r = agente_passageiro.responder(f"web:{pergunta.sessao}", pergunta.mensagem)
+    # pedir_localizacao: no WhatsApp vira o botão "Enviar localização"; na web, a tela pode pedir a do navegador.
+    return {"resposta": r.texto, "pedir_localizacao": r.pedir_localizacao}
