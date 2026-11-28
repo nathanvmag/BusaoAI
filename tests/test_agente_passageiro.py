@@ -133,3 +133,15 @@ def test_linhas_entre_considera_os_pontos_ao_redor_do_destino():
     opcoes = ferramentas.linhas_entre(copacabana, central)["opcoes"]
     assert any(o["linha"] == "100" for o in opcoes)
     assert all(o["caminhada_m"] <= 2 * ferramentas.RAIO_CAMINHADA_M for o in opcoes)
+
+
+def test_transcricao_guarda_o_que_a_pessoa_viu(ligado, monkeypatch):
+    monkeypatch.setattr(agente, "_cliente", ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "pedir_localizacao", {})]),
+        NS(stop_reason="end_turn", content=[_texto("De onde você sai?")]),
+    ]))
+    agente.responder("wa:7", "como vou pra Central?")
+    [conversa] = [c for c in agente.conversas() if c["id"] == "wa:7"]
+    assert [(m["de"], m["texto"]) for m in conversa["mensagens"]] == [
+        ("pessoa", "como vou pra Central?"), ("busao", "De onde você sai?")]
+    assert conversa["mensagens"][1]["botao_localizacao"] is True

@@ -148,3 +148,11 @@ def test_botao_de_localizacao_recusado_vira_texto(monkeypatch):
 def test_conversa_web_sem_chave_avisa_que_esta_desligado(cliente):
     r = cliente.post("/v1/agente/conversa", json={"sessao": "abcd", "mensagem": "oi"})
     assert r.status_code == 503
+
+
+def test_tela_de_conversas_so_abre_nesta_maquina(cliente):
+    assert cliente.get("/chat").status_code == 200
+    assert cliente.get("/v1/agente/conversas").status_code == 200
+    # Pelo ngrok o pedido chega de 127.0.0.1 também, mas com X-Forwarded-For.
+    assert cliente.get("/chat", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
+    assert cliente.get("/v1/agente/conversas", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
