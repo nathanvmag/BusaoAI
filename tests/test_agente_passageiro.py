@@ -189,7 +189,7 @@ def test_texto_para_fala_tira_o_que_nao_se_fala():
     assert voz.texto_para_fala("🚏 Ponto X\n*371* → Centro: *11:20* · uns 5 min") == "Ponto X. 371 sentido Centro: 11:20, uns 5 min"
 
 
-def test_mandar_no_mapa_vira_pino_com_os_dados_da_tabela(ligado, monkeypatch):
+def test_mandar_no_mapa_marca_a_rota_e_nao_manda_pino(ligado, monkeypatch):
     monkeypatch.setattr(agente.ferramentas, "_pontos", lambda: {
         "P1": {"stop_id": "P1", "nome": "Paula Freitas", "lat": -22.97, "lon": -43.18, "linhas": ["100", "415"]}})
     falso = ClienteFalso([
@@ -199,10 +199,11 @@ def test_mandar_no_mapa_vira_pino_com_os_dados_da_tabela(ligado, monkeypatch):
     ])
     monkeypatch.setattr(agente, "_cliente", falso)
     r = agente.responder("wa:11", "como vou pra Central?")
-    assert r.pinos == [{"nome": "Pegar o 100 aqui: Paula Freitas", "lat": -22.97, "lon": -43.18,
-                        "endereco": "Ponto de ônibus · linhas 100, 415"}]
+    # A rota aparece no nosso mapa, pelo link no fim da resposta; nenhum pino de localização é enviado.
+    assert r.pinos is None
+    assert "/minhas-linhas/" in r.texto and r.texto.endswith("?linha=100")
     [conversa] = [c for c in agente.conversas() if c["id"] == "wa:11"]
-    assert conversa["mensagens"][-1]["pinos"] == r.pinos
+    assert conversa["mensagens"][-1]["pinos"] == []
 
 
 def test_pino_de_ponto_que_nao_existe_volta_como_erro(ligado, monkeypatch):

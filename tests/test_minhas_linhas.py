@@ -164,3 +164,23 @@ def test_operador_ve_quantas_pessoas_acompanham_a_linha(cliente):
 def test_logo_e_servido(cliente):
     r = cliente.get("/logo.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+def test_viagem_planejada_na_conversa_chega_a_pagina(cliente):
+    from api import ferramentas
+    pontos = ferramentas._pontos()
+    dois = [s for s, p in pontos.items() if "371" in p["linhas"]][:2]
+    agente_passageiro._guardar_viagem("wa:5521999990000", [
+        {"stop_id": dois[0], "papel": "embarque", "linha": "371"}, {"stop_id": dois[1], "papel": "desembarque"}])
+    token = cliente.acompanhadas.token_de("wa:5521999990000")
+    r = cliente.get(f"/v1/minhas-linhas/{token}").json()
+    viagem = r["viagens"]["371"]
+    assert viagem["embarque"]["stop_id"] == dois[0] and viagem["desembarque"]["stop_id"] == dois[1]
+    assert viagem["embarque"]["nome"] == pontos[dois[0]]["nome"] and -23.2 < viagem["embarque"]["lat"] < -22.6
+    assert r["tarifa"] == config.TARIFA_ONIBUS > 0
+    assert cliente.get("/v1/minhas-linhas/outro123").json()["viagens"] == {}      # a viagem é só de quem planejou
+
+
+def test_pinos_sem_embarque_com_linha_nao_viram_viagem(cliente):
+    agente_passageiro._guardar_viagem("wa:5521999990000", [{"stop_id": "x", "papel": "ponto"}])
+    assert cliente.acompanhadas.viagens_de("wa:5521999990000") == {}

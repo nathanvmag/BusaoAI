@@ -66,7 +66,7 @@ O que você faz, sempre com as ferramentas:
   Coordenadas: da localização compartilhada; de um lugar com nome, use buscar_pontos(texto=...) e pegue lat/lon do primeiro ponto; de um bairro ou lugar conhecido, use coordenadas aproximadas do centro dele.
   A viagem pode ser de outra pessoa ("minha tia está no Leme e quer vir até mim"): a origem é onde ESSA pessoa está, e o destino é onde ela quer chegar.
   Se a pessoa topar andar mais ("posso andar até outro ponto?"), chame planejar_viagem de novo com caminhada_max_m maior (até 1200).
-- Pino no mapa: mandar_no_mapa manda o ponto como localização do WhatsApp, que abre no Google Maps ou no Waze. Use em toda resposta de rota (embarque e desembarque) e quando pedirem onde fica um ponto.
+- Rota no mapa: mandar_no_mapa marca o embarque e o desembarque no mapa ao vivo da pessoa. O link desse mapa vai sozinho no fim da sua resposta: não escreva link nem diga que mandou pino ou localização. Use em toda resposta de rota, sempre com a linha no embarque.
 - Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
 - Linhas de um bairro: buscar_linhas.
 - Acompanhar linhas ("acompanha o 371 pra mim", "quais linhas eu sigo?", "para de acompanhar o 371"): gerenciar_assinaturas com acao adicionar, listar ou remover. Se nesta conversa a pessoa já falou de um ponto e a linha passa nele, mande o stop_id junto. Se não, acompanhe sem ponto: não pergunte o ponto só para isso.
@@ -108,12 +108,10 @@ Pega o *100* (sentido Central) no ponto Paula Freitas, a 375 m (5 min a pé).
 🕐 Passa às *11:14* (em 4 min) · 27 min de viagem
 🏁 Desce no Terminal Procópio Ferreira e chega lá por volta de *11:42*
 Outra opção: *415* às 11:14, chegando 11:47.
-📍 Mandei os dois pontos no mapa.
 
 Como ir de A para B quando nenhuma opção tem ônibus a caminho (proximo_onibus null em todas):
 O *552* e o *2338* levam até lá, saindo do ponto Ministro Viveiros de Castro (5 min a pé).
 Agora nenhum ônibus deles está vindo para esse ponto. Me chama de novo em uns 10 min que eu olho de novo.
-📍 Mandei o ponto no mapa.
 
 Regras da rota: no máximo UMA alternativa; cite no máximo 2 números de linha por resposta (nunca liste outras_linhas_sem_onibus_agora); diga sempre a hora de chegada quando houver; não fale em GPS, diga "nenhum ônibus vindo agora".
 
@@ -186,9 +184,9 @@ RESPONDER_EM_AUDIO = {
 MANDAR_NO_MAPA = {
     "name": "mandar_no_mapa",
     "description": (
-        "Manda pontos de ônibus como pino de localização do WhatsApp (abre no Google Maps ou no Waze). Use em toda "
-        "resposta de rota, com o embarque e o desembarque da opção recomendada, e quando a pessoa pedir onde fica um "
-        "ponto. Os pinos vão logo depois do seu texto."
+        "Marca a rota recomendada no mapa ao vivo da pessoa: o trecho entre o embarque e o desembarque. Use em toda "
+        "resposta de rota, com o embarque (com a linha) e o desembarque da opção recomendada. O link do mapa vai "
+        "sozinho no fim da resposta."
     ),
     "input_schema": {
         "type": "object",
@@ -344,12 +342,28 @@ def _linha_da_chamada(nome: str, entrada: dict):
     elif nome == assinaturas.DEFINICAO["name"] and entrada.get("acao") == "adicionar":
         linhas = entrada.get("linhas") or []
         pedida = linhas[0] if isinstance(linhas, list) and linhas else None
+    elif nome == MANDAR_NO_MAPA["name"]:
+        pedida = next((p.get("linha") for p in entrada.get("pontos") or [] if p.get("papel") == "embarque"), None)
     else:
         return None
     try:
         return assinaturas._normalizar_linha(pedida, assinaturas._linhas_conhecidas()) if pedida else None
     except Exception:                       # sem as tabelas não há link, mas a resposta segue
         return None
+
+
+def _guardar_viagem(conversa_id: str, pontos: list) -> None:
+    """A rota recomendada (embarque com a linha e desembarque) fica guardada para a página do mapa abrir com ela."""
+    try:
+        embarque = next((p for p in pontos if p.get("papel") == "embarque" and p.get("linha")), None)
+        desembarque = next((p for p in pontos if p.get("papel") == "desembarque"), None)
+        linha = _linha_da_chamada(MANDAR_NO_MAPA["name"], {"pontos": pontos})
+        if embarque and desembarque and linha:
+            from . import minhas_linhas
+            minhas_linhas.obter_acompanhadas().guardar_viagem(conversa_id, linha, embarque["stop_id"],
+                                                              desembarque["stop_id"])
+    except Exception:                      # a rota já foi respondida; sem a viagem a página abre só com a linha
+        log.exception("Não deu para guardar a viagem de %s", conversa_id[-6:])
 
 
 def _link_do_mapa(conversa_id: str, linha) -> str:
@@ -699,7 +713,9 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     elif p.name == MANDAR_NO_MAPA["name"]:
                         try:
                             pinos = _pinos((p.input or {}).get("pontos", []))
-                            saida, erro = f"Combinado: {len(pinos)} pino(s) vão depois do seu texto.", False
+                            _guardar_viagem(conversa_id, (p.input or {}).get("pontos", []))
+                            saida, erro = ("Combinado: a rota está marcada no mapa ao vivo. O link vai sozinho no fim "
+                                           "da resposta; não escreva link nem fale de pino."), False
                         except ValueError as e:
                             saida, erro = f"Erro: {e}", True
                     elif p.name == RESPONDER_EM_AUDIO["name"]:
@@ -723,4 +739,5 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
         texto = texto[:LIMITE_WHATSAPP - 200] + _link_do_mapa(conversa_id, linha_do_mapa)
-        return Resposta(texto, pedir_local, fala, pinos=pinos or None)
+        # Os pontos não vão mais como pino de localização: a rota aparece no nosso mapa, pelo link acima.
+        return Resposta(texto, pedir_local, fala)
