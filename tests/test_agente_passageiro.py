@@ -145,3 +145,40 @@ def test_transcricao_guarda_o_que_a_pessoa_viu(ligado, monkeypatch):
     assert [(m["de"], m["texto"]) for m in conversa["mensagens"]] == [
         ("pessoa", "como vou pra Central?"), ("busao", "De onde você sai?")]
     assert conversa["mensagens"][1]["botao_localizacao"] is True
+
+
+def test_pedido_de_audio_gera_a_nota_de_voz_e_guarda_para_a_tela(ligado, monkeypatch):
+    falas = []
+    monkeypatch.setattr(agente.voz, "sintetizar", lambda fala: falas.append(fala) or b"OggS")
+    monkeypatch.setattr(agente, "_cliente", ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "responder_em_audio", {"fala": "Passa às onze e vinte."})]),
+        NS(stop_reason="end_turn", content=[_texto("*371* às *11:20*")]),
+    ]))
+    r = agente.responder("wa:8", "me responde em áudio: quando passa o 371?")
+    assert (r.texto, r.fala, r.audio) == ("*371* às *11:20*", "Passa às onze e vinte.", b"OggS")
+    assert falas == ["Passa às onze e vinte."]
+    [conversa] = [c for c in agente.conversas() if c["id"] == "wa:8"]
+    assert agente.audio(conversa["mensagens"][-1]["audio_id"]) == b"OggS"
+
+
+def test_sem_pedido_de_audio_nao_gera_voz(ligado, monkeypatch):
+    monkeypatch.setattr(agente.voz, "sintetizar", lambda fala: pytest.fail("não devia falar"))
+    monkeypatch.setattr(agente, "_cliente", ClienteFalso([NS(stop_reason="end_turn", content=[_texto("ok")])]))
+    assert agente.responder("wa:9", "oi").audio is None
+
+
+def test_fala_que_falha_deixa_so_o_texto(ligado, monkeypatch):
+    def falha(fala):
+        raise agente.voz.ErroDeVoz("edge-tts fora")
+    monkeypatch.setattr(agente.voz, "sintetizar", falha)
+    monkeypatch.setattr(agente, "_cliente", ClienteFalso([
+        NS(stop_reason="tool_use", content=[_ferramenta("t1", "responder_em_audio", {"fala": "Oi."})]),
+        NS(stop_reason="end_turn", content=[_texto("Oi!")]),
+    ]))
+    r = agente.responder("wa:10", "manda áudio")
+    assert r.texto == "Oi!" and r.audio is None
+
+
+def test_texto_para_fala_tira_o_que_nao_se_fala():
+    from api import voz
+    assert voz.texto_para_fala("🚏 Ponto X\n*371* → Centro: *11:20* · uns 5 min") == "Ponto X. 371 sentido Centro: 11:20, uns 5 min"
