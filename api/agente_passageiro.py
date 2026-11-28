@@ -538,6 +538,7 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     if retomar:
         _retomar_relogio(conversa_id)
     entrou = time.time()
+    entrou_sim = _hora_sim(c)
     # Consulta no início do minuto simulado: o GPS chega organizado por minuto, e assim o agente e as
     # atualizações automáticas veem os mesmos ônibus no mesmo minuto.
     em = instante(c)
@@ -561,8 +562,8 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
             while len(_audios) > MAX_AUDIOS:
                 _audios.popitem(last=False)
         c.transcricao += [
-            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
-            {"de": "busao", "texto": resposta.texto, "em": time.time(),
+            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou, "hora_sim": entrou_sim},
+            {"de": "busao", "texto": resposta.texto, "em": time.time(), "hora_sim": _hora_sim(c),
              "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id,
              "pinos": resposta.pinos or []},
         ]
@@ -570,20 +571,31 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     return resposta
 
 
+def _hora_sim(c: _Conversa, em: float = None):
+    """O horário simulado da conversa em "HH:MM" do Rio, para o rodapé das mensagens. None sem sábado escolhido."""
+    em = instante(c) if em is None else em
+    return None if em is None else ferramentas.hora_local(em)
+
+
 def anotar_aviso(conversa_id: str, texto: str) -> None:
     """Um aviso aprovado pelo operador entra na conversa: aparece na tela e o modelo fica sabendo dele."""
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "aviso": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c),
+                              "aviso": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
         c.avisos = (c.avisos + [texto])[-5:]
 
 
-def anotar_atualizacao(conversa_id: str, texto: str) -> None:
-    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo."""
+def anotar_atualizacao(conversa_id: str, texto: str, em_sim: float = None) -> None:
+    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo.
+
+    `em_sim` é o instante simulado da previsão, para o rodapé bater com o "🕐" do texto.
+    """
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "atualizacao": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c, em_sim),
+                              "atualizacao": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
 
 

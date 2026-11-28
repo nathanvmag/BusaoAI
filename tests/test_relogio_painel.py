@@ -46,6 +46,34 @@ def test_rota_nao_expoe_a_conversa(mundo):
         "dia", "hora", "em", "andando", "velocidade", "acabou", "canal"}
 
 
+# ------------------------------------------------ horário simulado nas mensagens
+
+def test_atualizacao_leva_o_horario_simulado_da_previsao(mundo):
+    from api import atualizacoes
+    conversa_no_dia()
+    mundo.assinaturas.adicionar("web:a", "371", "P1")
+    agente.iniciar_relogio("web:a", agora_real=REAL)
+    agente.mudar_velocidade("web:a", 10, agora_real=REAL)
+    atualizacoes.passo(REAL + 12)                             # 10:07
+    [m] = [m for m in agente._conversa("web:a").transcricao if m.get("atualizacao")]
+    assert m["hora_sim"] == "10:07" and m["texto"].startswith("🕐 10:07")
+
+
+def test_conversa_e_aviso_levam_o_horario_simulado(mundo, monkeypatch):
+    from types import SimpleNamespace as NS
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    monkeypatch.setattr(agente, "_cliente", NS(beta=NS(messages=NS(
+        create=lambda **kw: NS(stop_reason="end_turn", content=[NS(type="text", text="ok")])))))
+    agente.responder("web:a", "oi", dia="2026-01-10")
+    agente.anotar_aviso("web:a", "⚠️ aviso")
+    assert [m["hora_sim"] for m in agente._conversa("web:a").transcricao] == ["10:05", "10:05", "10:05"]
+
+
+def test_sem_sabado_nao_ha_horario_simulado(mundo):
+    agente.anotar_aviso("wa:5521", "⚠️ aviso")
+    assert agente._conversa("wa:5521").transcricao[0]["hora_sim"] is None
+
+
 def test_painel_tem_a_caixa_de_seguir(mundo):
     pagina = TestClient(app).get("/operador").text
     assert 'id="seguir"' in pagina and "/v1/relogio/conversa" in pagina
