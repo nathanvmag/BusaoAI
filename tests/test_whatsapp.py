@@ -211,3 +211,67 @@ def test_tela_de_conversa_mostra_o_horario_simulado_do_replay(cliente):
     pagina = cliente.get("/chat", headers=DE_FORA).text
     assert 'id="replay"' in pagina and "/v1/saude" in pagina and "horário simulado" in pagina
     assert "Só nesta máquina" not in pagina
+
+
+EVENTO_AUDIO = json.loads(json.dumps(EVENTO_TEXTO))
+EVENTO_AUDIO["entry"][0]["changes"][0]["value"]["messages"][0] = {
+    "from": "5521999990000", "id": "wamid.audio", "type": "audio",
+    "audio": {"id": "midia-123", "mime_type": "audio/ogg; codecs=opus", "voice": True},
+}
+
+
+def test_audio_que_chega_vai_para_a_transcricao(cliente, monkeypatch):
+    audios = []
+    monkeypatch.setattr(whatsapp, "responder_audio", lambda para, midia: audios.append((para, midia)))
+    cliente.post(ROTA, json=EVENTO_AUDIO)
+    assert audios == [("5521999990000", "midia-123")]
+
+
+def test_audio_transcrito_segue_como_mensagem_marcada(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    seguiu = []
+    monkeypatch.setattr(whatsapp, "baixar_midia", lambda midia: b"ogg")
+    monkeypatch.setattr(whatsapp.voz, "transcrever", lambda audio: "quando passa o 371 no Maracanã")
+    monkeypatch.setattr(whatsapp, "responder_e_enviar", lambda para, texto: seguiu.append(texto))
+    whatsapp.responder_audio("55", "midia-123")
+    assert seguiu == ["[áudio] quando passa o 371 no Maracanã"]
+
+
+def test_audio_que_nao_transcreve_pede_de_novo(envios, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    monkeypatch.setattr(whatsapp, "baixar_midia", lambda midia: b"ogg")
+
+    def falha(audio):
+        raise whatsapp.voz.ErroDeVoz("ruído")
+    monkeypatch.setattr(whatsapp.voz, "transcrever", falha)
+    whatsapp.responder_audio("55", "midia-123")
+    assert len(envios) == 1 and "áudio" in envios[0][1]
+
+
+def test_resposta_com_audio_manda_a_nota_de_voz_antes_do_texto(cliente, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    ordem = []
+    monkeypatch.setattr(whatsapp, "enviar_audio", lambda para, ogg: ordem.append(("audio", ogg)))
+    monkeypatch.setattr(whatsapp, "enviar_texto", lambda para, texto: ordem.append(("texto", texto)))
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder",
+                        lambda conversa, texto: whatsapp.agente_passageiro.Resposta("*371* às 11:20", fala="onze e vinte",
+                                                                                   audio=b"OggS"))
+    cliente.post(ROTA, json=EVENTO_TEXTO)
+    assert ordem == [("audio", b"OggS"), ("texto", "*371* às 11:20")]
+
+
+def test_nota_de_voz_recusada_vai_como_arquivo_de_audio(monkeypatch):
+    monkeypatch.setenv("WHATSAPP_TOKEN", "t")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "1")
+    monkeypatch.setattr(whatsapp, "_subir_midia", lambda conteudo, tipo, nome: "midia-9")
+    tentativas = []
+    monkeypatch.setattr(whatsapp, "_enviar", lambda para, c: tentativas.append(c["audio"]) or "voice" not in c["audio"])
+    assert whatsapp.enviar_audio("55", b"OggS") is True
+    assert tentativas == [{"id": "midia-9", "voice": True}, {"id": "midia-9"}]
+
+
+def test_audio_do_agente_toca_pelo_id(cliente, monkeypatch):
+    monkeypatch.setitem(whatsapp.agente_passageiro._audios, "abc", b"OggS")
+    r = cliente.get("/v1/agente/audios/abc", headers=DE_FORA)
+    assert r.status_code == 200 and r.content == b"OggS" and r.headers["content-type"] == "audio/ogg"
+    assert cliente.get("/v1/agente/audios/outro").status_code == 404
