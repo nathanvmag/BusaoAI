@@ -328,6 +328,7 @@ def inicio():
 <p>Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day.</p>
 <p>Relógio simulado do replay: <code>{relogio}</code></p>
 <ul>
+  <li><a href="/chat">Conversar com o Busão AÍ</a>: pergunte quando passa o ônibus ou qual pegar</li>
   <li><a href="/operador">Painel do operador</a>: métricas, eventos e fila de triagem</li>
   <li><a href="/v1/saude">Estado do serviço e janelas de dados</a> (<code>/v1/saude</code>)</li>
   <li><a href="/docs">Documentação e teste das rotas</a> (<code>/docs</code>)</li>

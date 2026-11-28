@@ -150,9 +150,64 @@ def test_conversa_web_sem_chave_avisa_que_esta_desligado(cliente):
     assert r.status_code == 503
 
 
-def test_tela_de_conversas_so_abre_nesta_maquina(cliente):
+DE_FORA = {"X-Forwarded-For": "1.2.3.4"}       # atrás do nginx, todo pedido chega assim
+
+
+@pytest.fixture
+def com_conversas(monkeypatch):
+    conversas = [
+        {"id": "wa:5521999997593", "mensagens": [{"de": "pessoa", "texto": "[localização -22.9,-43.2]", "em": 3.0}]},
+        {"id": "web:aaaa1111", "mensagens": [{"de": "pessoa", "texto": "oi", "em": 2.0}]},
+        {"id": "web:bbbb2222", "mensagens": [{"de": "pessoa", "texto": "segredo de outra pessoa", "em": 1.0}]},
+    ]
+    monkeypatch.setattr(whatsapp.agente_passageiro, "conversas", lambda: conversas)
+    monkeypatch.delenv("CHAT_MOSTRAR_WHATSAPP", raising=False)
+
+
+def test_tela_de_conversa_e_publica(cliente):
     assert cliente.get("/chat").status_code == 200
-    assert cliente.get("/v1/agente/conversas").status_code == 200
-    # Pelo ngrok o pedido chega de 127.0.0.1 também, mas com X-Forwarded-For.
-    assert cliente.get("/chat", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
-    assert cliente.get("/v1/agente/conversas", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
+    assert cliente.get("/chat", headers=DE_FORA).status_code == 200
+
+
+def test_na_propria_maquina_aparecem_todas_as_conversas(cliente, com_conversas):
+    ids = [c["id"] for c in cliente.get("/v1/agente/conversas").json()["conversas"]]
+    assert ids == ["wa:5521999997593", "web:aaaa1111", "web:bbbb2222"]
+
+
+def test_de_fora_sem_dizer_qual_conversa_nao_vem_nenhuma(cliente, com_conversas):
+    assert cliente.get("/v1/agente/conversas", headers=DE_FORA).json() == {"conversas": []}
+
+
+def test_de_fora_so_vem_a_propria_conversa_do_simulador(cliente, com_conversas):
+    corpo = cliente.get("/v1/agente/conversas", params={"id": "web:aaaa1111"}, headers=DE_FORA).json()
+    assert [c["id"] for c in corpo["conversas"]] == ["web:aaaa1111"]
+    assert "segredo" not in json.dumps(corpo) and "localização" not in json.dumps(corpo, ensure_ascii=False)
+
+
+def test_de_fora_nao_da_para_pedir_uma_conversa_do_whatsapp(cliente, com_conversas):
+    corpo = cliente.get("/v1/agente/conversas", params={"id": "wa:5521999997593"}, headers=DE_FORA).json()
+    assert corpo == {"conversas": []}
+
+
+def test_servidor_pode_liberar_tudo_de_proposito(cliente, com_conversas, monkeypatch):
+    monkeypatch.setenv("CHAT_MOSTRAR_WHATSAPP", "1")
+    ids = [c["id"] for c in cliente.get("/v1/agente/conversas", headers=DE_FORA).json()["conversas"]]
+    assert len(ids) == 3
+    # Mesmo liberado, o telefone sai mascarado.
+    assert "5521999997593" not in cliente.get("/v1/agente/conversas", headers=DE_FORA).text
+
+
+def test_conversa_pela_web_tem_teto_por_hora(cliente, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-mentira")
+    monkeypatch.setenv("AGENTE_WEB_RESPOSTAS_POR_HORA", "2")
+    monkeypatch.setattr(whatsapp.agente_passageiro, "responder", lambda cid, msg: whatsapp.agente_passageiro.Resposta("ok"))
+    whatsapp._respostas_web.clear()
+    pedido = {"sessao": "abcd1234", "mensagem": "oi"}
+    assert [cliente.post("/v1/agente/conversa", json=pedido).status_code for _ in range(3)] == [200, 200, 429]
+    whatsapp._respostas_web.clear()
+
+
+def test_tela_de_conversa_mostra_o_horario_simulado_do_replay(cliente):
+    pagina = cliente.get("/chat", headers=DE_FORA).text
+    assert 'id="replay"' in pagina and "/v1/saude" in pagina and "horário simulado" in pagina
+    assert "Só nesta máquina" not in pagina
