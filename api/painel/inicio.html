@@ -115,24 +115,33 @@
   .etapa .quem { display: inline-block; margin-top: 1rem; font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
                  color: var(--azul-medio); background: var(--marca-fundo); padding: .25rem .6rem; border-radius: 999px; }
 
-  /* Números */
-  .numeros { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1.2rem; }
-  .destaque { background: var(--azul); color: #fff; border-radius: 22px; padding: 2.2rem; position: relative; overflow: hidden; }
-  .destaque::after { content: ""; position: absolute; right: 0; bottom: 0; width: 6rem; height: 6rem; background: var(--azul-claro);
-                     clip-path: polygon(100% 0, 100% 100%, 0 100%); opacity: .9; }
-  .destaque .grande { font-size: clamp(3.6rem, 8vw, 5.6rem); font-weight: 900; line-height: 1; color: var(--azul-claro); }
-  .destaque p { color: #c9d9ea; margin: .6rem 0 1.6rem; max-width: 26rem; }
-  .barras { display: grid; gap: .7rem; max-width: 30rem; position: relative; z-index: 1; }
-  .barra { display: grid; grid-template-columns: 9.5rem 1fr 3.4rem; align-items: center; gap: .7rem; font-size: .86rem; color: #dbe7f3; }
-  .barra .trilho { height: 10px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; }
-  .barra .trilho i { display: block; height: 100%; width: 0; border-radius: 99px; background: rgba(255,255,255,.45);
-                     transition: width 1.2s cubic-bezier(.2,.8,.2,1); }
-  .barra.nosso .trilho i { background: var(--azul-claro); }
-  .barra b { text-align: right; font-variant-numeric: tabular-nums; color: #fff; }
-  .mini { display: grid; gap: 1.2rem; }
-  .cartao-num { background: var(--cartao); border: 1px solid var(--linha); border-radius: 18px; padding: 1.4rem 1.5rem; }
-  .cartao-num b { display: block; font-size: 2.1rem; font-weight: 900; color: var(--azul); line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .cartao-num span { color: var(--suave); font-size: .94rem; }
+  /* Funcionalidades: texto de um lado, conversa de exemplo do outro, alternando. */
+  .recurso { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: center; padding: 2.4rem 0; }
+  .recurso + .recurso { border-top: 1px solid var(--linha); }
+  .recurso.invertido .recurso-texto { order: 2; }
+  .recurso-num { font-size: .8rem; font-weight: 900; letter-spacing: .1em; color: var(--azul-claro); }
+  .recurso h3 { font-size: clamp(1.45rem, 2.6vw, 1.9rem); font-weight: 850; color: var(--azul); margin: .35rem 0 .7rem; }
+  .recurso p { color: var(--suave); font-size: 1.05rem; margin: 0 0 1rem; max-width: 32rem; }
+  .checks { list-style: none; margin: 0 0 1.2rem; padding: 0; display: grid; gap: .5rem; }
+  .checks li { position: relative; padding-left: 1.7rem; color: var(--tinta); }
+  .checks li::before { content: ""; position: absolute; left: 0; top: .2rem; width: 1.1rem; height: 1.1rem; border-radius: 50%;
+                       background: var(--azul) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2342b9eb' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 62% no-repeat; }
+  .chat-mini { justify-self: center; width: min(400px, 100%); background: #efeae2; border-radius: 22px; padding: 1.1rem;
+               display: flex; flex-direction: column; gap: .5rem; font-size: .88rem; color: #111b21;
+               box-shadow: 0 0 0 1px var(--linha), 0 24px 50px rgba(19,51,90,.12); }
+  .chat-mini .bolha { opacity: 1; transform: none; animation: none; }
+  .bolha.aviso { border-left: 4px solid #f0a94a; }
+  .bolha.audio { display: flex; align-items: center; gap: .55rem; min-width: 14rem; }
+  .bolha.audio small { margin-left: auto; }
+  .tocar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--azul-medio); color: #fff; font-size: .7rem; flex: none; }
+  .onda { display: flex; align-items: center; gap: 2px; flex: 1; height: 22px; }
+  .onda i { display: block; width: 3px; border-radius: 2px; background: #8696a0; }
+  .onda i:nth-child(3n+1) { height: 40%; } .onda i:nth-child(3n+2) { height: 85%; } .onda i:nth-child(3n) { height: 60%; }
+  .dur { font-size: .72rem; color: #667781; }
+  .transcricao { align-self: flex-end; max-width: 82%; font-size: .76rem; font-style: italic; color: #56677b; padding: 0 .3rem; }
+  .mapa-mini { justify-self: center; width: min(420px, 100%); }
+  .mapa-mini svg { width: 100%; height: auto; display: block; filter: drop-shadow(0 24px 40px rgba(19,51,90,.15)); }
+  .rodape-exemplos { text-align: center; color: var(--suave); font-size: .82rem; margin: 1.5rem 0 0; }
 
   /* Canais */
   .canais { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.2rem; }
@@ -172,7 +181,8 @@
     .abertura .conteudo { grid-template-columns: 1fr; gap: 3rem; padding: 3rem 0 5rem; }
     .aparelho { width: min(290px, 82vw); transform: none; }
     .etapas { grid-template-columns: 1fr; }
-    .numeros { grid-template-columns: 1fr; }
+    .recurso { grid-template-columns: 1fr; gap: 1.6rem; }
+    .recurso.invertido .recurso-texto { order: 0; }
     .canais { grid-template-columns: 1fr 1fr; }
   }
   @media (max-width: 640px) {
@@ -181,8 +191,6 @@
     section.bloco { padding: 4rem 0; }
     .canais { grid-template-columns: 1fr; }
     .acoes .botao { flex: 1 1 100%; justify-content: center; }
-    .barra { grid-template-columns: 7.5rem 1fr 3rem; font-size: .8rem; }
-    .destaque { padding: 1.7rem; }
     .final .conteudo { padding: 3.5rem 0; }
     .final .botao { width: 100%; justify-content: center; }
   }
@@ -199,7 +207,7 @@
     <a href="/" aria-label="Busão AÍ, início"><img src="/logo.png" alt="Busão AÍ" width="206" height="160"></a>
     <nav aria-label="Seções">
       <a href="#como-funciona">Como funciona</a>
-      <a href="#numeros">Números</a>
+      <a href="#funcionalidades">Funcionalidades</a>
       <a href="#onde-usar">Onde usar</a>
       <a class="botao claro" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">Chamar no WhatsApp</a>
     </nav>
@@ -278,29 +286,114 @@
     </div>
   </section>
 
-  <section class="bloco cinza" id="numeros">
+  <section class="bloco cinza" id="funcionalidades">
     <div class="conteudo">
       <div class="cabecalho">
-        <span class="sobretitulo">Números</span>
-        <h2>Medido num dia que o sistema nunca <span class="ponto-final">viu</span></h2>
-        <p>A previsão foi avaliada num sábado do histórico que ficou fora do aprendizado, em toda a rede.</p>
+        <span class="sobretitulo">Funcionalidades</span>
+        <h2>Tudo que você se pergunta no ponto, respondido no <span class="ponto-final">WhatsApp</span></h2>
+        <p>Sem baixar aplicativo, sem cadastro. É só mandar mensagem, como você mandaria pra um amigo que conhece todas as linhas da cidade.</p>
       </div>
-      <div class="numeros">
-        <div class="destaque">
-          <div class="grande"><span data-contar="77.4">77,4</span>%</div>
-          <p>das previsões chegam com erro de até 2 minutos, em 64.184 pedidos de 308 linhas.</p>
-          <div class="barras">
-            <div class="barra nosso"><span>Busão AÍ</span><span class="trilho"><i data-largura="77.4"></i></span><b>77,4%</b></div>
-            <div class="barra"><span>1,3 min por ponto</span><span class="trilho"><i data-largura="46.0"></i></span><b>46,0%</b></div>
-            <div class="barra"><span>Linha de base</span><span class="trilho"><i data-largura="41.4"></i></span><b>41,4%</b></div>
-          </div>
+
+      <div class="recurso">
+        <div class="recurso-texto">
+          <span class="recurso-num">01</span>
+          <h3>Quando passa o meu ônibus?</h3>
+          <p>Diga o ponto, o bairro ou mande sua localização. O Busão AÍ olha o GPS dos ônibus que estão vindo e responde com os próximos horários, não só o primeiro.</p>
+          <ul class="checks">
+            <li>Pelo nome do ponto, da rua ou do bairro</li>
+            <li>Ou com um toque, mandando a localização</li>
+            <li>Os próximos ônibus, com o horário e os minutos que faltam</li>
+          </ul>
         </div>
-        <div class="mini">
-          <div class="cartao-num"><b>42.706</b><span>pedidos oficiais passados pela API e comparados com os arquivos entregues, linha a linha</span></div>
-          <div class="cartao-num"><b>99,2%</b><span>das chegadas observadas pela organização reproduzidas pelas passagens calculadas</span></div>
-          <div class="cartao-num"><b id="num-frota">2.976</b><span id="num-frota-legenda">ônibus com GPS ativo no horário simulado</span></div>
+        <div class="chat-mini" aria-hidden="true">
+          <div class="bolha eu">Quando passa o 371 no Maracanã?<small>11:09</small></div>
+          <div class="bolha">🚏 Ponto Escola Marechal Trompowsky (Maracanã)<br><b>371</b> → Praça da República: <b>11:20</b> (em 11 min), depois 11:26 e 11:30<small>11:09</small></div>
         </div>
       </div>
+
+      <div class="recurso invertido">
+        <div class="recurso-texto">
+          <span class="recurso-num">02</span>
+          <h3>Como eu chego lá?</h3>
+          <p>Diga de onde sai e pra onde vai. Ele procura os pontos a uma caminhada de distância, escolhe o ônibus que dá tempo de pegar andando e diz a que horas você chega.</p>
+          <ul class="checks">
+            <li>Pontos a até 600 m a pé da origem e do destino</li>
+            <li>Hora de chegada e outras opções de linha</li>
+            <li>Serve pra outra pessoa também: “minha tia está no Leme e quer vir até mim”</li>
+          </ul>
+        </div>
+        <div class="chat-mini" aria-hidden="true">
+          <div class="bolha eu">Como vou de Copacabana pra Central?<small>11:10</small></div>
+          <div class="bolha">Pega o <b>100</b> (sentido Central) no ponto Paula Freitas, a 375 m (5 min a pé).<br>🕐 Passa às <b>11:14</b> (em 4 min) · 27 min de viagem<br>🏁 Desce no Terminal Procópio Ferreira e chega por volta de <b>11:42</b><small>11:10</small></div>
+        </div>
+      </div>
+
+      <div class="recurso">
+        <div class="recurso-texto">
+          <span class="recurso-num">03</span>
+          <h3>Tá com a mão ocupada? Manda áudio.</h3>
+          <p>Mande uma nota de voz e o Busão AÍ entende. Se você pedir, ele responde em áudio também: curto e claro, pra ouvir no fone sem tirar o celular do bolso.</p>
+          <ul class="checks">
+            <li>Entende a nota de voz: até “três sete um” vira 371</li>
+            <li>Responde em áudio quando você pede</li>
+            <li>Bom pra quem está andando, carregando sacola ou tem dificuldade pra ler</li>
+          </ul>
+        </div>
+        <div class="chat-mini" aria-hidden="true">
+          <div class="bolha eu audio"><span class="tocar">▶</span><span class="onda"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="dur">0:04</span></div>
+          <div class="transcricao">“quando passa o três sete um aqui? me responde em áudio”</div>
+          <div class="bolha audio"><span class="tocar">▶</span><span class="onda"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="dur">0:06</span></div>
+        </div>
+      </div>
+
+      <div class="recurso invertido">
+        <div class="recurso-texto">
+          <span class="recurso-num">04</span>
+          <h3>Ele fica de olho pra você</h3>
+          <p>Acompanhe as linhas que você usa. Quando alguma tiver um problema de verdade, como um intervalo bem maior que o normal, o aviso chega no seu WhatsApp.</p>
+          <ul class="checks">
+            <li>Acompanhe e deixe de acompanhar só pedindo</li>
+            <li>Avisa só quando muda a sua espera, sem spam</li>
+            <li>Todo aviso é aprovado por uma pessoa da operação antes de sair</li>
+          </ul>
+        </div>
+        <div class="chat-mini" aria-hidden="true">
+          <div class="bolha eu">Acompanha o 371 pra mim<small>11:13</small></div>
+          <div class="bolha">✅ Pronto, você está acompanhando o <b>371</b>. Quando sair um aviso dessa linha, você recebe aqui.<small>11:13</small></div>
+          <div class="bolha aviso">⚠️ <b>Aviso da operação</b><br>Intervalo maior que o normal na <b>371</b> sentido Praça Seca. Se puder, considere outra linha no mesmo ponto.<small>11:31</small></div>
+        </div>
+      </div>
+
+      <div class="recurso">
+        <div class="recurso-texto">
+          <span class="recurso-num">05</span>
+          <h3>Seu mapa, ao vivo</h3>
+          <p>Na conversa vem um link pessoal com o mapa das suas linhas: onde está cada ônibus, o ponto mais perto de você e quanto falta pro próximo.</p>
+          <ul class="checks">
+            <li>Ônibus em tempo real, com há quanto tempo veio o GPS</li>
+            <li>Toque em qualquer ponto e veja quem chega ali</li>
+            <li>A viagem que você planejou aparece no mapa, com a tarifa</li>
+          </ul>
+          <a class="botao azul" href="/minhas-linhas/demo">Ver o mapa de demonstração</a>
+        </div>
+        <div class="mapa-mini" aria-hidden="true">
+          <svg viewBox="0 0 320 220">
+            <rect width="320" height="220" rx="16" fill="#eef1f4"/>
+            <path d="M0 150 L320 120 M60 0 L110 220 M0 60 L320 80 M210 0 L250 220" stroke="#dde3ea" stroke-width="10" fill="none"/>
+            <path d="M20 190 C 80 170, 90 110, 150 105 S 250 60, 300 30" stroke="#13335a" stroke-width="5" fill="none" stroke-linecap="round"/>
+            <g fill="#fff" stroke="#13335a" stroke-width="2.5">
+              <circle cx="20" cy="190" r="4.5"/><circle cx="72" cy="168" r="4.5"/><circle cx="150" cy="105" r="4.5"/><circle cx="232" cy="72" r="4.5"/><circle cx="300" cy="30" r="4.5"/>
+            </g>
+            <circle cx="150" cy="105" r="9" fill="#fff" stroke="#13335a" stroke-width="4"/>
+            <circle cx="168" cy="138" r="22" fill="#1a73e8" opacity=".12"/>
+            <circle cx="168" cy="138" r="7" fill="#1a73e8" stroke="#fff" stroke-width="3"/>
+            <g transform="translate(86 132)"><rect x="-19" y="-11" width="38" height="22" rx="6" fill="#13335a" stroke="#fff" stroke-width="2"/><text x="0" y="5" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" font-family="system-ui, sans-serif">371</text></g>
+            <circle cx="262" cy="52" r="5" fill="#13335a" stroke="#fff" stroke-width="1.5"/>
+            <g transform="translate(150 60)"><rect x="-62" y="-20" width="124" height="34" rx="10" fill="#fff" stroke="#d5dbe2"/><text x="0" y="-4" text-anchor="middle" font-size="10" fill="#56677b" font-family="system-ui, sans-serif">Seu ponto · próximo 371</text><text x="0" y="9" text-anchor="middle" font-size="12" font-weight="700" fill="#13335a" font-family="system-ui, sans-serif">em 3 min · 11:13</text></g>
+          </svg>
+        </div>
+      </div>
+      <p class="rodape-exemplos">Conversas e mapa de exemplo. As respostas de verdade vêm do GPS dos ônibus naquele momento.</p>
     </div>
   </section>
 
@@ -379,8 +472,6 @@ async function aoVivo() {
     const m = await fetch("/v1/metricas").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
     const hora = new Date(m.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     $("#ao-vivo").innerHTML = `<span class="pulso" aria-hidden="true"></span><span><b>${numero(m.veiculos_ativos)}</b> ônibus com GPS em <b>${numero(m.linhas_ativas)}</b> linhas · horário simulado <b>${hora}</b></span>`;
-    $("#num-frota").textContent = numero(m.veiculos_ativos);
-    $("#num-frota-legenda").textContent = `ônibus com GPS ativo às ${hora} do replay, em ${numero(m.linhas_ativas)} linhas`;
   } catch (e) {
     $("#ao-vivo").innerHTML = `<span class="pulso" aria-hidden="true"></span><span>GPS da SMTR reproduzido com horário simulado</span>`;
   }
@@ -397,13 +488,6 @@ $("#copiar-mcp").addEventListener("click", async (e) => {
   setTimeout(() => { e.target.textContent = "Copiar endereço"; }, 2000);
 });
 
-// As barras de comparação crescem quando a seção aparece.
-const barras = document.querySelectorAll("[data-largura]");
-new IntersectionObserver((entradas, obs) => {
-  if (!entradas.some((e) => e.isIntersecting)) return;
-  barras.forEach((b) => { b.style.width = b.dataset.largura + "%"; });
-  obs.disconnect();
-}, { threshold: .4 }).observe($("#numeros"));
 </script>
 </body>
 </html>

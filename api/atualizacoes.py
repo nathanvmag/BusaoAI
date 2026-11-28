@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 
-from . import agente_passageiro, assinaturas, ferramentas
+from . import agente_passageiro, assinaturas, ferramentas, fonte
 
 log = logging.getLogger("uvicorn.error")
 
@@ -61,6 +61,8 @@ def texto_da_previsao(linha: str, stop_id: str, em: float) -> str:
 
 def passo(agora_real: float = None) -> int:
     """Uma rodada: manda as atualizações que venceram. Devolve quantas mandou."""
+    if fonte.ao_vivo():
+        return 0                               # ao vivo não há relógio simulado andando
     agora_real = time.time() if agora_real is None else agora_real
     enviadas = 0
     with agente_passageiro._trava_global:

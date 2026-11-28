@@ -39,7 +39,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import agente_passageiro, voz
+from . import agente_passageiro, fonte, voz
 
 # Logger do uvicorn: assim as linhas aparecem no terminal sem configurar nada.
 log = logging.getLogger("uvicorn.error")
@@ -349,8 +349,10 @@ def velocidade_do_relogio(pedido: Velocidade):
 
 @router.get("/v1/replay/dias", tags=["agente"], summary="Os sábados que o replay tem, para escolher no simulador")
 def dias_do_replay():
-    """As datas são as dos arquivos da organização, que trocou as datas reais dos casos."""
-    return {"dias": agente_passageiro.dias_do_replay()}
+    """As datas são as dos arquivos da organização, que trocou as datas reais dos casos. Ao vivo, nenhum dia."""
+    if fonte.ao_vivo():
+        return {"dias": [], "fonte": fonte.atual()}
+    return {"dias": agente_passageiro.dias_do_replay(), "fonte": fonte.atual()}
 
 
 @router.get("/v1/relogio/conversa", tags=["agente"],

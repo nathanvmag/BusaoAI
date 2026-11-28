@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from . import config, ferramentas
+from . import config, ferramentas, fonte
 from .servico import NaoEncontrado, SemDados
 
 log = logging.getLogger("uvicorn.error")
@@ -44,8 +44,8 @@ Combine com proximos_onibus no ponto de embarque da melhor opção.
 - Linhas de um bairro ou pelo número: buscar_linhas.
 
 Todo horário, minuto e número de paradas vem das ferramentas; não estime de cabeça. Os horários são do fuso do Rio. \
-Na demonstração, o GPS é um dia real reproduzido como se fosse agora: o campo "agora" de cada resposta diz o instante \
-usado. Ainda não há rotas com baldeação."""
+O campo "dados" de cada resposta diz de onde veio o GPS: "ao vivo" (o GPS da SMTR agora, com cerca de 1 min de \
+atraso) ou "replay" (um dia real reproduzido como se fosse agora, na demonstração). O campo "agora" diz o instante usado. Ainda não há rotas com baldeação."""
 
 TITULOS = {
     "buscar_pontos": "Buscar pontos de ônibus",
@@ -83,6 +83,8 @@ def executar(nome: str, argumentos: dict | None) -> tipos.CallToolResult:
         return _erro(f"Erro: {erro}")
     except SemDados as erro:
         return _erro(f"Serviço sem dados agora: {erro}")
+    if isinstance(saida, dict):
+        saida = {**saida, "dados": "ao vivo" if fonte.ao_vivo() else "replay"}
     return tipos.CallToolResult(
         content=[tipos.TextContent(text=json.dumps(saida, ensure_ascii=False))],
         structured_content=saida,

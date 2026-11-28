@@ -1,16 +1,20 @@
 """De onde vêm os registros de GPS na hora de prever.
 
-Duas fontes com a mesma interface, `disponiveis(veiculo, em)`:
+Fontes com a mesma interface, `disponiveis(veiculo, em)`:
 
-  GpsEmMemoria   tudo carregado de arquivos brutos (geração dos CSVs, validação)
-  Posicoes       tabela Parquet consultada sob demanda (serviço no ar)
+  GpsEmMemoria    tudo carregado de arquivos brutos (geração dos CSVs, validação)
+  Posicoes        tabela Parquet do replay, consultada sob demanda (serviço no ar)
+  PosicoesAoVivo  o GPS de agora, que o coletor do GTFS-Realtime acrescenta a cada 30 s
 
 As duas aplicam a mesma regra de corte, então a previsão sai igual por
 qualquer uma delas.
 """
 import csv
 import tempfile
+import threading
+from bisect import bisect_left
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
@@ -148,3 +152,119 @@ class Posicoes:
             "select strftime(to_timestamp(t) at time zone 'UTC', '%Y-%m-%d') as dia, min(t), max(t), "
             "count(*), count(distinct id_veiculo) from posicoes group by 1 order by 1"
         ).fetchall()
+
+
+class PosicoesAoVivo:
+    """Registros de GPS ao vivo, em memória, com a mesma interface e a mesma regra de corte de Posicoes.
+
+    O coletor acrescenta um lote a cada consulta ao feed. Guarda as últimas `guardar_s` (2 h): os
+    intervalos e eventos olham até 1 h para trás, e a previsão, 15 min.
+    """
+
+    def __init__(self, guardar_s: float = 7200.0):
+        self.guardar_s = guardar_s
+        self.por_veiculo = {}
+        self._trava = threading.Lock()
+
+    def acrescentar(self, brutos, recebido: float) -> int:
+        """Acrescenta registros crus (formato dos arquivos da SMTR) recebidos em `recebido`. Devolve quantos entraram."""
+        novos = 0
+        with self._trava:
+            for bruto in brutos:
+                r = _gps.registro_valido(bruto, recebido)
+                if r is None:
+                    continue
+                lista = self.por_veiculo.setdefault(str(bruto["id_veiculo"]), [])
+                if lista and r.t <= lista[-1].t:
+                    # Mesma medida vista em outra consulta: fica a primeira, como na leitura dos arquivos.
+                    i = bisect_left(lista, r.t, key=lambda x: x.t)
+                    if i < len(lista) and lista[i].t == r.t:
+                        continue
+                    lista.insert(i, r)
+                else:
+                    lista.append(r)
+                novos += 1
+        return novos
+
+    def podar(self, agora: float) -> None:
+        limite = agora - self.guardar_s
+        with self._trava:
+            for veiculo in list(self.por_veiculo):
+                lista = self.por_veiculo[veiculo]
+                i = bisect_left(lista, limite, key=lambda x: x.t)
+                if i >= len(lista):
+                    del self.por_veiculo[veiculo]
+                elif i:
+                    self.por_veiculo[veiculo] = lista[i:]
+
+    def _copia(self):
+        with self._trava:
+            return {v: list(l) for v, l in self.por_veiculo.items()}
+
+    def mais_novo(self):
+        """O instante da medida mais nova na memória, ou None."""
+        with self._trava:
+            return max((l[-1].t for l in self.por_veiculo.values() if l), default=None)
+
+    def total(self) -> int:
+        with self._trava:
+            return sum(len(l) for l in self.por_veiculo.values())
+
+    # ---- a mesma interface de Posicoes ----
+
+    def disponiveis(self, veiculo: str, em: float, janela_s: float = JANELA_S):
+        with self._trava:
+            lista = list(self.por_veiculo.get(veiculo, ()))
+        return _gps.disponiveis(lista, em, janela_s)
+
+    def em_memoria(self, veiculos, t_min: float, t_max: float) -> GpsEmMemoria:
+        saida = {}
+        with self._trava:
+            for veiculo in set(veiculos):
+                lista = self.por_veiculo.get(veiculo)
+                if lista:
+                    trecho = [r for r in lista if t_min <= r.t < t_max]
+                    if trecho:
+                        saida[veiculo] = trecho
+        return GpsEmMemoria(saida)
+
+    def ultimos(self, em: float, servico: str = None, shape_ids=None, recente_s: float = 300.0):
+        shapes = None if shape_ids is None else set(shape_ids)
+        saida = {}
+        for veiculo, lista in self._copia().items():
+            fim = bisect_left(lista, em, key=lambda x: x.t)
+            for r in reversed(lista[:fim]):
+                if r.t < em - recente_s:
+                    break
+                if r.recebido >= em or (servico is not None and r.servico != servico) \
+                        or (shapes is not None and r.shape_id not in shapes):
+                    continue
+                saida[veiculo] = r
+                break
+        return dict(sorted(saida.items()))
+
+    def da_linha(self, servico: str, em: float, janela_s: float = 3600.0) -> dict:
+        saida = {}
+        for veiculo, lista in self._copia().items():
+            vistos = [r for r in _gps.disponiveis(lista, em, janela_s) if r.servico == servico]
+            if vistos:
+                saida[veiculo] = vistos
+        return saida
+
+    def linhas_ativas(self, em: float, janela_s: float = 3600.0):
+        linhas = set()
+        for lista in self._copia().values():
+            linhas.update(r.servico for r in _gps.disponiveis(lista, em, janela_s) if r.servico)
+        return sorted(linhas)
+
+    def frota_ativa(self, em: float, recente_s: float = 300.0):
+        return self.ultimos(em, recente_s=recente_s)
+
+    def janelas(self):
+        """O que há na memória, no mesmo formato de Posicoes.janelas."""
+        todos = [r for l in self._copia().values() for r in l]
+        if not todos:
+            return []
+        inicio, fim = min(r.t for r in todos), max(r.t for r in todos)
+        dia = datetime.fromtimestamp(fim, timezone.utc).strftime("%Y-%m-%d")
+        return [(dia, inicio, fim, len(todos), len(self.por_veiculo))]

@@ -104,7 +104,7 @@ class Ferramentas:
                  "pontos_a_frente": c["pontos_a_frente"], "origem": c["origem"]} for c in corpo["chegadas"]]
 
     def _consultar_trajeto(self, id_veiculo: str):
-        registros = self.servico.posicoes.disponiveis(id_veiculo, self.em)
+        registros = self.servico.gps(self.em).disponiveis(id_veiculo, self.em)
         if not registros:
             raise NaoEncontrado(f"veículo {id_veiculo!r} sem GPS nos últimos 15 minutos")
         saida, posicao = [], None
