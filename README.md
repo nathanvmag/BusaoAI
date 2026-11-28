@@ -40,12 +40,16 @@ As passagens calculadas reproduzem 99,2% das chegadas observadas da organizaçã
 
 O detector é feito de regras e a triagem usa um modelo de linguagem (`claude-sonnet-5-5`): são avaliadores diferentes, como a Prefeitura pede.
 
-Está implementado e testado com um modelo simulado. Ainda não rodou com o modelo de verdade.
+O agente já rodou com o modelo de verdade nos 10 eventos da linha 371 do caso adicional: 7 recomendações de avisar e 3 de não avisar, com 4 ou 5 consultas cada.
+
+**Painel do operador**, em `/operador`: retrato da frota no horário simulado, intervalos e eventos por linha, a fila de triagem com o rastro das consultas do agente, e os botões de aceitar, ajustar e rejeitar. A concordância entre o agente e o operador e o gasto do agente aparecem no topo.
+
+**Webhook do WhatsApp** (Cloud API da Meta), em `/webhooks/whatsapp`.
 
 ## O que ainda falta
 
-- Rodar o agente com o modelo de verdade e gerar o `decisoes.csv` com decisões de uma pessoa do time.
-- Tela para o passageiro e para o operador.
+- Uma pessoa do time decidir os alertas triados, para gerar o `decisoes.csv`.
+- Tela para o passageiro.
 - Deploy público.
 
 ## Como a previsão é feita
@@ -69,7 +73,7 @@ Um serviço Python só, em Docker.
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
 | `agente/` | Agente de triagem: ferramentas, laço e registro das decisões |
-| `tests/` | 266 testes automáticos |
+| `tests/` | 280 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
@@ -84,7 +88,7 @@ Como a IA foi usada para construir: o código, os testes e a documentação fora
 docker compose up --build
 ```
 
-Abra <http://localhost:8000/docs> para testar as rotas.
+Abra <http://localhost:8000/operador> para o painel do operador, ou <http://localhost:8000/docs> para testar as rotas.
 
 Exemplo para testar a previsão: em `POST /v1/previsoes`, envie
 

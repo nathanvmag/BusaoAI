@@ -4,12 +4,38 @@ Valores inválidos derrubam o serviço na subida, em vez de aparecerem depois
 como resposta errada.
 """
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 VERSAO = "0.1.0"
 
 RAIZ = Path(__file__).resolve().parent.parent
+
+
+def _carregar_env_local():
+    """Lê o arquivo .env da raiz, se existir, sem sobrescrever o que já está no ambiente.
+
+    Facilita rodar na máquina de quem desenvolve. No contêiner o arquivo não
+    existe, e as variáveis vêm do Docker. Nos testes ele é ignorado, para o
+    resultado não depender da máquina.
+    """
+    arquivo = RAIZ / ".env"
+    if "pytest" in sys.modules or not arquivo.is_file():
+        return
+    for linha in arquivo.read_text(encoding="utf-8").splitlines():
+        linha = linha.strip()
+        if not linha or linha.startswith("#") or "=" not in linha:
+            continue
+        nome, valor = linha.split("=", 1)
+        valor = valor.strip()
+        if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in "\"'":
+            valor = valor[1:-1]
+        if nome.strip() and valor:
+            os.environ.setdefault(nome.strip(), valor)
+
+
+_carregar_env_local()
 DIR_MODELO = RAIZ / "data" / "modelo"
 DIR_REPLAY = RAIZ / "data" / "replay"
 

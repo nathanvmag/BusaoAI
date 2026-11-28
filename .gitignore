@@ -7,3 +7,4 @@ __pycache__/
 data/bruto/
 data/validacao/
 data/estado/
+.claude/

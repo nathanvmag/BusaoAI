@@ -169,7 +169,11 @@ class Registro:
         concordam = contagem["aceitou"] + contagem["ajustou"]
         with self._con() as con:
             triadas = con.execute("select count(*) from triagens").fetchone()[0]
+            usos = [json.loads(u[0]) for u in con.execute("select uso from triagens").fetchall()]
+        entrada = sum(u.get("tokens_entrada", 0) for u in usos)
+        saida = sum(u.get("tokens_saida", 0) for u in usos)
         return {"triagens": triadas, "decididas": total, "pendentes": triadas - total, **contagem,
+                "tokens_entrada": entrada, "tokens_saida": saida,
                 "concordancia": None if total == 0 else round(100 * concordam / total, 1),
                 "como_e_calculada": "aceitou e ajustou contam como concordância com a recomendação; rejeitou conta como discordância"}
 

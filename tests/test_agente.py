@@ -515,3 +515,47 @@ def test_saude_informa_o_agente_sem_expor_a_chave(api, monkeypatch):
     if resposta_http.status_code == 200:
         assert "chave-de-mentira" not in resposta_http.text
         assert resposta_http.json()["agente"]["chave_configurada"] is True
+
+
+# ---------- painel do operador e rotas de apoio ----------
+
+def test_painel_do_operador_abre_e_usa_as_rotas_da_api(api):
+    pagina = api.cliente.get("/operador")
+    assert pagina.status_code == 200 and pagina.headers["content-type"].startswith("text/html")
+    for rota in ("/v1/metricas", "/v1/eventos", "/v1/triagens", "/v1/decisoes/resumo", "/v1/decisoes.csv", "/intervalos"):
+        assert rota in pagina.text
+    assert "Horário simulado" in pagina.text          # o replay tem de mostrar o horário simulado
+    assert "http://" not in pagina.text and "https://" not in pagina.text      # sem recurso externo
+
+
+def test_pagina_inicial_aponta_para_o_painel(api):
+    assert "/operador" in api.cliente.get("/").text
+
+
+def test_metricas_contam_a_frota_do_instante(api):
+    m = api.cliente.get("/v1/metricas", params={"em": EM_ISO}).json()
+    # Só o veículo V4 tem GPS nos 5 minutos antes do instante; o TARDE ainda não existia.
+    assert (m["veiculos_ativos"], m["linhas_ativas"], m["veiculos_com_tracado"], m["com_tracado_pct"]) == (1, 1, 1, 100.0)
+    assert m["linhas_com_mais_veiculos"] == [{"servico": "100", "veiculos": 1}]
+    depois = api.cliente.get("/v1/metricas", params={"em": iso(EM + 200)}).json()
+    assert depois["veiculos_ativos"] == 2
+
+
+def test_metricas_sem_frota_nao_inventam_percentual(api):
+    m = api.cliente.get("/v1/metricas", params={"em": iso(T0 - 86400)}).json()
+    assert m["veiculos_ativos"] == 0 and m["com_tracado_pct"] is None and m["ultimo_gps"] is None
+
+
+def test_eventos_recentes_deixam_de_fora_o_que_ja_passou(api):
+    todos = api.cliente.get("/v1/eventos", params={"servico": "100", "em": EM_ISO}).json()["eventos"]
+    # O comboio foi detectado em T0+1260, 640 s antes do instante.
+    recentes = api.cliente.get("/v1/eventos", params={"servico": "100", "em": EM_ISO, "recentes_min": 5}).json()["eventos"]
+    ainda = api.cliente.get("/v1/eventos", params={"servico": "100", "em": EM_ISO, "recentes_min": 15}).json()["eventos"]
+    assert len(todos) == 1 and recentes == [] and len(ainda) == 1
+
+
+def test_resumo_soma_os_tokens_gastos(reg):
+    reg.gravar_triagem(um_evento("ev-a"), EM, uma_triagem())
+    reg.gravar_triagem(um_evento("ev-b"), EM, uma_triagem())
+    r = reg.resumo()
+    assert (r["tokens_entrada"], r["tokens_saida"]) == (20, 10)

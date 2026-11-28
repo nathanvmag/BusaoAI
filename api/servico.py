@@ -3,6 +3,7 @@
 Toda previsão passa por Previsor.prever_grupo, a mesma função que gerou os CSVs
 de entrega. As rotas só montam a pergunta e formatam a resposta.
 """
+from collections import Counter
 from functools import lru_cache
 
 from nucleo import eventos as _eventos
@@ -199,11 +200,30 @@ class Servico:
         self._linha(servico)
         return _eventos.detectar(self.roteiro, servico, self.posicoes.da_linha(servico, em, janela_s), em)
 
-    def eventos(self, em: float, servico: str, janela_s: float = 3600.0, tipo: str = None, confianca_min: float = 0.0):
+    def eventos(self, em: float, servico: str, janela_s: float = 3600.0, tipo: str = None, confianca_min: float = 0.0,
+                recentes_s: float = None):
+        """`recentes_s` deixa só o que foi detectado nos últimos segundos: é o que ainda importa ao passageiro."""
         encontrados = [e for e in self.detectar_eventos(em, servico, janela_s)
-                       if (tipo is None or e.tipo == tipo) and e.confianca >= confianca_min]
+                       if (tipo is None or e.tipo == tipo) and e.confianca >= confianca_min
+                       and (recentes_s is None or em - e.detectado_em <= recentes_s)]
         return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico,
                 "eventos": [evento_como_dicionario(e) for e in encontrados]}
+
+    def metricas(self, em: float):
+        """Retrato da frota no instante `em`: quantos veículos, em quantas linhas, e quantos dá para localizar."""
+        frota = self.posicoes.frota_ativa(em)
+        com_tracado = sum(1 for r in frota.values() if r.shape_id in self.roteiro.tracados)
+        # Só linhas que existem no roteiro: a frota traz códigos como "GARAG", que não são linha.
+        linhas = Counter(r.servico for r in frota.values() if r.servico in self.roteiro.por_servico)
+        return {
+            "em": iso(em),
+            "veiculos_ativos": len(frota),
+            "linhas_ativas": len(linhas),
+            "veiculos_com_tracado": com_tracado,
+            "com_tracado_pct": round(100 * com_tracado / len(frota), 1) if frota else None,
+            "ultimo_gps": iso(max(r.t for r in frota.values())) if frota else None,
+            "linhas_com_mais_veiculos": [{"servico": s, "veiculos": n} for s, n in linhas.most_common(12)],
+        }
 
     def janelas(self):
         return [{"dia": dia, "primeiro_registro": iso(inicio), "ultimo_registro": iso(fim),

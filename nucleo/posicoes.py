@@ -138,6 +138,10 @@ class Posicoes:
             "select distinct servico from posicoes where servico is not null and servico <> '' "
             "and t >= ? and t < ? and recebido < ? order by 1", [em - janela_s, em, em]).fetchall()]
 
+    def frota_ativa(self, em: float, recente_s: float = 300.0):
+        """Último registro de cada veículo com GPS nos últimos minutos antes de `em`."""
+        return self.ultimos(em, recente_s=recente_s)
+
     def janelas(self):
         """Dias cobertos pela tabela, com o primeiro e o último registro de cada um."""
         return self._cursor().execute(

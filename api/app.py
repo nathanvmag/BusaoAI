@@ -6,6 +6,7 @@ instante da previsão em UTC, e só enxerga o GPS que existia antes dele.
 import csv
 import io
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Optional
 
 import hmac
@@ -188,11 +189,19 @@ def eventos(servico_linha: str = Query(..., alias="servico"),
             tipo: Optional[str] = Query(None, description="comboio, buraco, desvio ou atraso"),
             confianca_min: float = Query(0.0, ge=0.0, le=1.0),
             janela_min: int = Query(60, ge=5, le=180),
+            recentes_min: Optional[int] = Query(None, ge=1, le=180,
+                                                description="Só o que foi detectado nos últimos minutos"),
             em: float = Depends(instante), servico: Servico = Depends(obter_servico)):
     """Detector por regras. Cada evento é um candidato, com evidência e grau de confiança."""
     if tipo is not None and tipo not in TIPOS_DE_EVENTO:
         raise HTTPException(422, f"`tipo` inválido: {tipo!r}. Use um de: {', '.join(TIPOS_DE_EVENTO)}")
-    return servico.eventos(em, servico_linha, janela_min * 60.0, tipo, confianca_min)
+    return servico.eventos(em, servico_linha, janela_min * 60.0, tipo, confianca_min,
+                           None if recentes_min is None else recentes_min * 60.0)
+
+
+@app.get("/v1/metricas", summary="Retrato da frota num instante", tags=["operação"])
+def metricas(em: float = Depends(instante), servico: Servico = Depends(obter_servico)):
+    return servico.metricas(em)
 
 
 class PedidoDeTriagem(BaseModel):
@@ -290,6 +299,15 @@ def decisoes_csv(registro=Depends(obter_registro)):
     return PlainTextResponse(saida.getvalue(), media_type="text/csv; charset=utf-8")
 
 
+PAINEL_DO_OPERADOR = Path(__file__).resolve().parent / "painel" / "operador.html"
+
+
+@app.get("/operador", response_class=HTMLResponse, include_in_schema=False)
+def painel_do_operador():
+    """Painel do operador: métricas, eventos por linha e a fila de triagem."""
+    return HTMLResponse(PAINEL_DO_OPERADOR.read_text(encoding="utf-8"))
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def inicio():
     relogio = _iso(config.RELOGIO_INICIAL) or "não configurado"
@@ -309,6 +327,7 @@ def inicio():
 <p>Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day.</p>
 <p>Relógio simulado do replay: <code>{relogio}</code></p>
 <ul>
+  <li><a href="/operador">Painel do operador</a>: métricas, eventos e fila de triagem</li>
   <li><a href="/v1/saude">Estado do serviço e janelas de dados</a> (<code>/v1/saude</code>)</li>
   <li><a href="/docs">Documentação e teste das rotas</a> (<code>/docs</code>)</li>
 </ul>

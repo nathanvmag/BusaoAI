@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BUSÃO · Painel do operador</title>
+<style>
+  :root {
+    --fundo: #f6f5f1; --cartao: #ffffff; --tinta: #1d1f1e; --suave: #5f6763; --linha: #e2e0d9;
+    --marca: #0b6b53; --marca-fundo: #e3f1ec; --alerta: #b45309; --alerta-fundo: #fdf1dc;
+    --perigo: #b42318; --perigo-fundo: #fde8e6; --neutro-fundo: #eeede8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fundo: #131615; --cartao: #1c201f; --tinta: #ecefed; --suave: #9aa5a0; --linha: #2c3230;
+      --marca: #4fc3a1; --marca-fundo: #173730; --alerta: #f0a94a; --alerta-fundo: #3a2a10;
+      --perigo: #f08a80; --perigo-fundo: #3b1a17; --neutro-fundo: #262b29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fundo); color: var(--tinta); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; justify-content: space-between;
+           padding: 1.1rem 1.5rem .9rem; border-bottom: 1px solid var(--linha); background: var(--cartao); }
+  h1 { font-size: 1.15rem; margin: 0; letter-spacing: .01em; }
+  h1 small { display: block; font-weight: 400; color: var(--suave); font-size: .85rem; }
+  h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--suave); margin: 0 0 .7rem; font-weight: 600; }
+  main { padding: 1.2rem 1.5rem 3rem; max-width: 1400px; margin: 0 auto; }
+  label { font-size: .78rem; color: var(--suave); display: block; margin-bottom: .2rem; }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea { background: var(--cartao); border: 1px solid var(--linha); border-radius: 6px; padding: .4rem .55rem; }
+  textarea { width: 100%; min-height: 4.2rem; resize: vertical; }
+  button { border: 1px solid var(--linha); background: var(--cartao); border-radius: 6px; padding: .42rem .8rem; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--suave); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.principal { background: var(--marca); border-color: var(--marca); color: #fff; }
+  @media (prefers-color-scheme: dark) { button.principal { color: #0c1512; } }
+  button.perigo { color: var(--perigo); }
+  .relogio { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
+  .relogio .agora { font-variant-numeric: tabular-nums; font-size: .85rem; color: var(--suave); padding-bottom: .45rem; }
+  .indicadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: .8rem; margin-bottom: 1.3rem; }
+  .indicador { background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; padding: .8rem .95rem; }
+  .indicador .valor { font-size: 1.65rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .indicador .rotulo { font-size: .78rem; color: var(--suave); }
+  .indicador .nota { font-size: .76rem; color: var(--suave); margin-top: .15rem; }
+  .colunas { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 1.2rem; align-items: start; }
+  #intervalos { overflow-x: auto; }
+  #intervalos table { min-width: 30rem; }
+  @media (max-width: 980px) { .colunas { grid-template-columns: 1fr; } }
+  section { background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; padding: 1rem 1.1rem; margin-bottom: 1.2rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th { text-align: left; font-weight: 600; color: var(--suave); font-size: .76rem; padding: .3rem .4rem; border-bottom: 1px solid var(--linha); }
+  td { padding: .38rem .4rem; border-bottom: 1px solid var(--linha); vertical-align: top; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .num { text-align: right; }
+  .etiqueta { display: inline-block; font-size: .72rem; font-weight: 600; padding: .08rem .45rem; border-radius: 99px; background: var(--neutro-fundo); }
+  .etiqueta.avisar { background: var(--alerta-fundo); color: var(--alerta); }
+  .etiqueta.nao_avisar { background: var(--neutro-fundo); color: var(--suave); }
+  .etiqueta.atencao { background: var(--perigo-fundo); color: var(--perigo); }
+  .etiqueta.ok { background: var(--marca-fundo); color: var(--marca); }
+  .item { border: 1px solid var(--linha); border-radius: 8px; padding: .75rem .85rem; margin-bottom: .7rem; }
+  .item .topo { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-bottom: .35rem; }
+  .item .topo .direita { margin-left: auto; color: var(--suave); font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .item p { margin: .25rem 0; }
+  .suave { color: var(--suave); font-size: .85rem; }
+  .acoes { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+  details { margin-top: .45rem; }
+  summary { cursor: pointer; color: var(--suave); font-size: .82rem; }
+  .rastro { font-size: .8rem; margin: .4rem 0 0; padding: 0; list-style: none; }
+  .rastro li { border-left: 2px solid var(--linha); padding: .15rem 0 .35rem .6rem; }
+  .rastro code { font-size: .76rem; word-break: break-word; white-space: pre-wrap; color: var(--suave); }
+  .barra { height: 5px; border-radius: 3px; background: var(--neutro-fundo); width: 70px; display: inline-block; vertical-align: middle; overflow: hidden; }
+  .barra i { display: block; height: 100%; background: var(--marca); }
+  .vazio { color: var(--suave); font-size: .9rem; padding: .4rem 0; }
+  .campos { display: flex; gap: .7rem; flex-wrap: wrap; align-items: end; margin-bottom: .8rem; }
+  #aviso { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--tinta); color: var(--fundo);
+           padding: .55rem .95rem; border-radius: 8px; font-size: .88rem; max-width: 90vw; display: none; z-index: 5; }
+  a { color: var(--marca); }
+</style>
+</head>
+<body>
+<header>
+  <h1>BUSÃO · Painel do operador<small>Monitor Inteligente da Mobilidade · replay dos dados da SMTR</small></h1>
+  <div class="relogio">
+    <div><label for="dia">Dia do replay</label><select id="dia"></select></div>
+    <div><label for="hora">Horário simulado (Rio)</label><input id="hora" type="time" step="60"></div>
+    <button id="aplicar">Aplicar</button>
+    <div class="agora" id="agora"></div>
+  </div>
+</header>
+
+<main>
+  <div class="indicadores" id="indicadores"></div>
+
+  <div class="colunas">
+    <div>
+      <section>
+        <h2>Linha</h2>
+        <div class="campos">
+          <div><label for="linha">Número da linha</label><input id="linha" list="linhas" placeholder="371" size="8"><datalist id="linhas"></datalist></div>
+          <div><label for="recentes">Eventos detectados</label>
+            <select id="recentes"><option value="15">nos últimos 15 min</option><option value="30">nos últimos 30 min</option><option value="">na última hora</option></select></div>
+          <button id="ver">Ver linha</button>
+        </div>
+        <div id="intervalos"></div>
+      </section>
+
+      <section>
+        <h2>Eventos detectados</h2>
+        <div class="acoes" style="margin:0 0 .7rem"><button id="triar-todos" disabled>Triar todos os listados</button></div>
+        <div id="eventos"><div class="vazio">Escolha uma linha para ver os eventos.</div></div>
+      </section>
+    </div>
+
+    <div>
+      <section>
+        <h2>Fila de triagem</h2>
+        <div class="campos">
+          <div><label for="operador">Quem decide</label><input id="operador" placeholder="Seu nome" size="18"></div>
+          <div id="campo-token" hidden><label for="token">Token do operador</label><input id="token" type="password" size="16"></div>
+        </div>
+        <div id="fila"></div>
+      </section>
+
+      <section>
+        <h2>Decididas</h2>
+        <p class="suave" style="margin-top:-.3rem"><a href="/v1/decisoes.csv">Baixar decisoes.csv</a></p>
+        <div id="decididas"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<div id="aviso"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const estado = { em: null, linha: null, eventos: [], triados: new Set(), exigeToken: false };
+
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function avisar(texto) { const a = $("aviso"); a.textContent = texto; a.style.display = "block"; clearTimeout(avisar.t); avisar.t = setTimeout(() => a.style.display = "none", 5000); }
+function horaRio(iso) { const d = new Date(new Date(iso).getTime() - 3 * 3600e3); return d.toISOString().slice(11, 16); }
+function minutos(s) { return s == null ? "–" : (s / 60).toFixed(1).replace(".", ",") + " min"; }
+function numero(n) { return n == null ? "–" : Number(n).toLocaleString("pt-BR"); }
+
+async function api(caminho, opcoes = {}) {
+  const r = await fetch(caminho, opcoes);
+  if (!r.ok) {
+    let detalhe = r.statusText;
+    try { const j = await r.json(); detalhe = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) {}
+    throw new Error(detalhe);
+  }
+  return r.json();
+}
+const comEm = caminho => caminho + (caminho.includes("?") ? "&" : "?") + "em=" + encodeURIComponent(estado.em);
+
+function lerRelogio() {
+  const dia = $("dia").value, hora = $("hora").value || "11:10";
+  // O Rio está 3 horas atrás do UTC, sem horário de verão.
+  estado.em = new Date(new Date(`${dia}T${hora}:00Z`).getTime() + 3 * 3600e3).toISOString().slice(0, 19) + "Z";
+  $("agora").textContent = `em = ${estado.em}`;
+}
+
+function indicador(valor, rotulo, nota) {
+  return `<div class="indicador"><div class="valor">${esc(valor)}</div><div class="rotulo">${esc(rotulo)}</div>${nota ? `<div class="nota">${esc(nota)}</div>` : ""}</div>`;
+}
+
+async function carregarIndicadores() {
+  const [m, r, s] = await Promise.all([api(comEm("/v1/metricas")), api("/v1/decisoes/resumo"), api("/v1/saude")]);
+  estado.exigeToken = s.agente.decisao_exige_token;
+  $("campo-token").hidden = !estado.exigeToken;
+  const custo = (r.tokens_entrada * 2 + r.tokens_saida * 10) / 1e6;
+  $("indicadores").innerHTML = [
+    indicador(numero(m.veiculos_ativos), "Veículos com GPS nos últimos 5 min", `em ${numero(m.linhas_ativas)} linhas`),
+    indicador(m.com_tracado_pct == null ? "–" : String(m.com_tracado_pct).replace(".", ",") + "%", "Veículos com traçado conhecido", "os demais ficam sem previsão por trecho"),
+    indicador(numero(r.triagens), "Alertas triados pelo agente", `${numero(r.pendentes)} esperando decisão`),
+    indicador(numero(r.decididas), "Decididos por uma pessoa", `${r.aceitou} aceitos · ${r.ajustou} ajustados · ${r.rejeitou} rejeitados`),
+    indicador(r.concordancia == null ? "–" : String(r.concordancia).replace(".", ",") + "%", "Concordância agente × operador", "meta da Prefeitura: 85%"),
+    indicador("US$ " + custo.toFixed(2).replace(".", ","), "Gasto estimado do agente", `${numero(r.tokens_entrada + r.tokens_saida)} tokens · ${s.agente.chave_configurada ? s.agente.modelo : "sem chave configurada"}`),
+  ].join("");
+  $("linhas").innerHTML = m.linhas_com_mais_veiculos.map(l => `<option value="${esc(l.servico)}">${l.veiculos} veículos</option>`).join("");
+  if (!$("linha").value && m.linhas_com_mais_veiculos.length) $("linha").placeholder = m.linhas_com_mais_veiculos[0].servico;
+}
+
+async function carregarLinha() {
+  const linha = $("linha").value.trim();
+  if (!linha) return avisar("Informe o número da linha.");
+  estado.linha = linha;
+  $("intervalos").innerHTML = $("eventos").innerHTML = `<div class="vazio">Carregando…</div>`;
+  try {
+    const recentes = $("recentes").value;
+    const [i, e] = await Promise.all([
+      api(comEm(`/v1/linhas/${encodeURIComponent(linha)}/intervalos`)),
+      api(comEm(`/v1/eventos?servico=${encodeURIComponent(linha)}` + (recentes ? `&recentes_min=${recentes}` : ""))),
+    ]);
+    $("intervalos").innerHTML = i.sentidos.length ? `<table>
+      <tr><th>Sentido</th><th>Ponto de medição</th><th class="num">Passagens</th><th class="num">Mediana</th><th class="num">Maior</th><th class="num">Comboios</th><th class="num">Buracos</th></tr>
+      ${i.sentidos.map(s => `<tr><td>${esc(s.destino)}</td><td>${esc(s.stop_name)}</td><td class="num">${s.passagens}</td>
+        <td class="num">${minutos(s.mediana_s)}</td><td class="num">${minutos(s.maior_s)}</td><td class="num">${s.comboios}</td><td class="num">${s.buracos}</td></tr>`).join("")}
+      </table><p class="suave">Última hora antes do horário simulado. Comboio: intervalo abaixo de 2 min. Buraco: acima do dobro da mediana.</p>`
+      : `<div class="vazio">Nenhuma passagem desta linha na última hora.</div>`;
+    estado.eventos = e.eventos;
+    desenharEventos();
+  } catch (erro) {
+    $("intervalos").innerHTML = ""; $("eventos").innerHTML = `<div class="vazio">${esc(erro.message)}</div>`;
+  }
+}
+
+function desenharEventos() {
+  const pendentes = estado.eventos.filter(e => !estado.triados.has(e.id_evento));
+  $("triar-todos").disabled = pendentes.length === 0;
+  $("triar-todos").textContent = pendentes.length ? `Triar os ${pendentes.length} ainda não triados` : "Triar todos os listados";
+  $("eventos").innerHTML = estado.eventos.length ? estado.eventos.map(e => `
+    <div class="item">
+      <div class="topo"><span class="etiqueta">${esc(e.tipo)}</span><span class="suave">linha ${esc(e.servico)}${e.id_veiculo ? " · " + esc(e.id_veiculo) : ""}</span>
+        <span class="direita">detectado às ${horaRio(e.detectado_em)} · confiança ${e.confianca.toFixed(2).replace(".", ",")}</span></div>
+      <p>${esc(e.descricao)}</p>
+      <p class="suave">Evidência: ${esc(e.evidencia)}</p>
+      <div class="acoes">${estado.triados.has(e.id_evento) ? `<span class="etiqueta ok">já triado</span>`
+        : `<button data-triar="${esc(e.id_evento)}">Triar com o agente</button>`}</div>
+    </div>`).join("") : `<div class="vazio">Nenhum evento detectado nesta linha no período.</div>`;
+}
+
+async function triar(id, botao) {
+  if (botao) { botao.disabled = true; botao.textContent = "Agente investigando…"; }
+  try {
+    await api("/v1/triagens", { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ servico: estado.linha, id_evento: id, em: estado.em }) });
+    estado.triados.add(id);
+    return true;
+  } catch (erro) { avisar("Triagem não concluída: " + erro.message); return false; }
+}
+
+function cartaoTriagem(t, decidida) {
+  const e = t.evento, d = t.decisao;
+  const rastro = t.rastro.map(r => `<li><strong>${esc(r.ferramenta)}</strong>${r.erro ? ' <span class="etiqueta atencao">falhou</span>' : ""}
+      ${Object.keys(r.entrada).length ? `<code>${esc(JSON.stringify(r.entrada))}</code>` : ""}<br><code>${esc(r.saida)}</code></li>`).join("");
+  return `<div class="item" data-id="${esc(e.id_evento)}">
+    <div class="topo">
+      <span class="etiqueta ${esc(t.recomendacao)}">${t.recomendacao === "avisar" ? "avisar" : "não avisar"}</span>
+      ${t.precisa_de_atencao ? '<span class="etiqueta atencao">precisa de atenção</span>' : ""}
+      <span class="etiqueta">${esc(e.tipo)}</span><span class="suave">linha ${esc(e.servico)}</span>
+      <span class="direita"><span class="barra"><i style="width:${Math.round(t.confianca_triagem * 100)}%"></i></span> ${t.confianca_triagem.toFixed(2).replace(".", ",")}</span>
+    </div>
+    <p>${esc(e.descricao)}</p>
+    <p class="suave"><strong>Por quê:</strong> ${esc(t.justificativa)}</p>
+    ${decidida
+      ? `<p><span class="etiqueta ${d.decisao_humana === "rejeitou" ? "atencao" : "ok"}">${esc(d.decisao_humana)}</span> <span class="suave">por ${esc(d.operador)} às ${horaRio(d.decidido_em)}</span></p>
+         ${d.texto_final ? `<p><strong>Publicado:</strong> ${esc(d.texto_final)}</p>` : `<p class="suave">Nenhum aviso publicado.</p>`}`
+      : `<label>Texto do aviso ao passageiro</label><textarea data-texto placeholder="${t.recomendacao === "avisar" ? "" : "O agente recomendou não avisar. Escreva aqui só se decidir publicar."}">${esc(t.texto_sugerido)}</textarea>
+         <div class="acoes">
+           <button class="principal" data-decisao="aceitou">Aceitar recomendação</button>
+           <button data-decisao="ajustou">Publicar com o texto acima</button>
+           <button class="perigo" data-decisao="rejeitou">Rejeitar</button>
+         </div>`}
+    <details><summary>${t.rastro.length} consultas do agente · ${esc(t.modelo_triagem)} · ${numero(t.uso.tokens_entrada + t.uso.tokens_saida)} tokens</summary>
+      <p class="suave">Evidência do detector (${esc(e.modelo_detector)}): ${esc(e.evidencia)}</p><ul class="rastro">${rastro}</ul></details>
+  </div>`;
+}
+
+async function carregarFila() {
+  const { triagens } = await api("/v1/triagens");
+  triagens.forEach(t => estado.triados.add(t.evento.id_evento));
+  const pendentes = triagens.filter(t => !t.decisao), decididas = triagens.filter(t => t.decisao);
+  $("fila").innerHTML = pendentes.length ? pendentes.map(t => cartaoTriagem(t, false)).join("")
+    : `<div class="vazio">Nada esperando decisão. Escolha uma linha e peça a triagem de um evento.</div>`;
+  $("decididas").innerHTML = decididas.length ? decididas.map(t => cartaoTriagem(t, true)).join("")
+    : `<div class="vazio">Nenhuma decisão registrada ainda.</div>`;
+  if (estado.eventos.length) desenharEventos();
+}
+
+async function decidir(cartao, decisao) {
+  const operador = $("operador").value.trim();
+  if (!operador) { $("operador").focus(); return avisar("Informe quem está decidindo."); }
+  localStorage.setItem("busao-operador", operador);
+  const texto = cartao.querySelector("[data-texto]").value.trim();
+  if (decisao === "ajustou" && !texto) return avisar("Para publicar com outro texto, escreva o texto do aviso.");
+  const cabecalhos = { "Content-Type": "application/json" };
+  if (estado.exigeToken) cabecalhos["X-Operador-Token"] = $("token").value;
+  try {
+    await api(`/v1/triagens/${encodeURIComponent(cartao.dataset.id)}/decisao`, { method: "POST", headers: cabecalhos,
+      body: JSON.stringify({ decisao, operador, texto_final: decisao === "aceitou" ? null : (texto || null) }) });
+    await Promise.all([carregarFila(), carregarIndicadores()]);
+  } catch (erro) { avisar("Decisão não gravada: " + erro.message); }
+}
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  if (b.dataset.triar) { if (await triar(b.dataset.triar, b)) await Promise.all([carregarFila(), carregarIndicadores()]); else desenharEventos(); }
+  else if (b.dataset.decisao) await decidir(b.closest(".item"), b.dataset.decisao);
+});
+$("triar-todos").onclick = async () => {
+  const lista = estado.eventos.filter(e => !estado.triados.has(e.id_evento)).slice(0, 12);
+  $("triar-todos").disabled = true;
+  for (const [i, e] of lista.entries()) {
+    $("triar-todos").textContent = `Agente investigando ${i + 1} de ${lista.length}…`;
+    if (!(await triar(e.id_evento))) break;
+    await carregarFila();
+  }
+  await carregarIndicadores(); desenharEventos();
+};
+$("ver").onclick = carregarLinha;
+$("linha").addEventListener("keydown", ev => { if (ev.key === "Enter") carregarLinha(); });
+$("aplicar").onclick = async () => { lerRelogio(); estado.eventos = []; await iniciarDados(); if (estado.linha) await carregarLinha(); };
+
+async function iniciarDados() {
+  try { await Promise.all([carregarIndicadores(), carregarFila()]); } catch (erro) { avisar(erro.message); }
+}
+
+(async function iniciar() {
+  $("operador").value = localStorage.getItem("busao-operador") || "";
+  try {
+    const s = await api("/v1/saude");
+    const dias = s.janelas_de_dados.map(j => j.dia);
+    $("dia").innerHTML = dias.map(d => `<option>${esc(d)}</option>`).join("");
+    const relogio = s.relogio_simulado_utc || (s.janelas_de_dados[0] && s.janelas_de_dados[0].ultimo_registro);
+    if (relogio) {
+      const rio = new Date(new Date(relogio).getTime() - 3 * 3600e3).toISOString();
+      if (dias.includes(rio.slice(0, 10))) $("dia").value = rio.slice(0, 10);
+      $("hora").value = rio.slice(11, 16);
+    }
+    lerRelogio();
+    await iniciarDados();
+  } catch (erro) { avisar("O serviço não respondeu: " + erro.message); }
+})();
+</script>
+</body>
+</html>
