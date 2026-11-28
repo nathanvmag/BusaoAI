@@ -18,12 +18,12 @@ from pydantic import BaseModel, Field
 from nucleo.pedidos import COLUNAS_ENTREGA
 from nucleo.tempo import epoch, iso
 
-from . import config
 from agente.ferramentas import Ferramentas
 from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
+from . import config, whatsapp
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
 
@@ -38,6 +38,7 @@ app = FastAPI(
         "medido antes de `em` e recebido em um minuto anterior a `em`."
     ),
 )
+app.include_router(whatsapp.router)
 
 
 @app.exception_handler(NaoEncontrado)
