@@ -19,6 +19,9 @@ import mcp_types as tipos
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import config, ferramentas
@@ -140,7 +143,69 @@ class _Http:
     async def __call__(self, scope, receive, send):
         if self._asgi is None:
             raise RuntimeError("servidor MCP fora do ar: o app subiu sem o ciclo de vida")
-        await self._asgi(scope, receive, send)
+        resposta = _fora_do_protocolo(Request(scope))
+        if resposta is not None:
+            await resposta(scope, receive, send)
+            return
+        await self._asgi(scope, receive, _com_cors(send))
+
+
+# CORS aberto: o servidor é público e só de leitura, e clientes no navegador (o MCP Inspector,
+# por exemplo) precisam disso para chamar /mcp.
+CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, "
+                                    "Last-Event-ID",
+    "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version",
+    "Access-Control-Max-Age": "86400",
+}
+
+
+def _com_cors(send):
+    async def enviar(mensagem):
+        if mensagem["type"] == "http.response.start":
+            cabecalhos = list(mensagem.get("headers", []))
+            cabecalhos += [(k.lower().encode(), v.encode()) for k, v in CORS.items()]
+            mensagem = {**mensagem, "headers": cabecalhos}
+        await send(mensagem)
+    return enviar
+
+
+def _fora_do_protocolo(pedido: Request):
+    """Responde aqui o que não é uma mensagem MCP, em vez do 405 da biblioteca.
+
+    Sem sessão e no protocolo 2026-07-28 a biblioteca só aceita POST, e devolve 405 para
+    OPTIONS, HEAD, DELETE e GET. O Claude recusou o conector por um desses 405 na verificação
+    ("pediu login ... status 405"). Então:
+
+    - OPTIONS (pré-voo de CORS) e HEAD: 204 e 200, vazios.
+    - DELETE: não há sessão para encerrar; 204.
+    - GET: só segue para a biblioteca quando é o fluxo de eventos do protocolo antigo
+      (Accept com text/event-stream e sem versão moderna). O resto ganha um JSON que
+      descreve o servidor, o que também serve para quem abre a URL no navegador.
+    """
+    metodo = pedido.method
+    if metodo == "POST":
+        return None
+    if metodo == "OPTIONS":
+        return Response(status_code=204, headers=CORS)
+    if metodo == "HEAD":
+        return Response(status_code=200, headers=CORS)
+    if metodo == "DELETE":
+        return Response(status_code=204, headers=CORS)
+    if metodo == "GET":
+        versao = pedido.headers.get("mcp-protocol-version")
+        quer_eventos = "text/event-stream" in pedido.headers.get("accept", "")
+        if quer_eventos and (versao is None or versao in HANDSHAKE_PROTOCOL_VERSIONS):
+            return None
+        return JSONResponse({
+            "nome": "busao-ai", "versao": config.VERSAO, "transporte": "streamable-http",
+            "autenticacao": "nenhuma",
+            "como_usar": f"Adicione esta URL como servidor MCP na sua IA. As mensagens MCP vão por POST em {CAMINHO}.",
+            "ferramentas": [f.name for f in FERRAMENTAS],
+        }, headers=CORS)
+    return None
 
 
 http = _Http()
