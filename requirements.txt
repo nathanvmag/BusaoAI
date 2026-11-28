@@ -3,3 +3,6 @@ uvicorn[standard]==0.55.0
 duckdb==2.0.1
 numpy==2.4.6
 anthropic==1.17.0
+mcp==2.3.0
+faster-whisper==1.2.1
+edge-tts==7.3.1

@@ -5,6 +5,7 @@ instante da previsão em UTC, e só enxerga o GPS que existia antes dele.
 """
 import csv
 import io
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -24,13 +25,22 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import config, whatsapp
+from . import config, servidor_mcp, whatsapp
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
 
 LOTE_MAX_BYTES = 8 * 1024 * 1024
 
+
+@asynccontextmanager
+async def _ciclo_de_vida(_app):
+    # O servidor MCP em /mcp precisa do gerente rodando enquanto o app estiver no ar.
+    async with servidor_mcp.http.rodando():
+        yield
+
+
 app = FastAPI(
+    lifespan=_ciclo_de_vida,
     title="Busão AÍ · Monitor Inteligente da Mobilidade",
     version=config.VERSAO,
     description=(
@@ -40,6 +50,7 @@ app = FastAPI(
     ),
 )
 app.include_router(whatsapp.router)
+app.router.routes.append(servidor_mcp.rota)
 
 
 @app.exception_handler(NaoEncontrado)
