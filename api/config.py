@@ -111,5 +111,13 @@ CAMINHO_REGISTRO = Path(os.environ.get("CAMINHO_REGISTRO", "").strip() or RAIZ /
 TRIAGEM_FALLBACK = os.environ.get("TRIAGEM_FALLBACK", "1").strip() not in ("0", "nao", "não", "false")
 
 
+# Tarifa do ônibus municipal, em reais. É um valor de referência (não vem dos dados da SMTR): a página
+# do mapa mostra como o total da viagem direta. Ajuste aqui quando a tarifa mudar.
+TARIFA_ONIBUS = float(os.environ.get("TARIFA_ONIBUS", "").strip().replace(",", ".") or 4.70)
+
+# Endereço público do deploy. Vai nos links que o agente manda para o passageiro abrir o mapa.
+URL_PUBLICA = (os.environ.get("URL_PUBLICA", "").strip() or "https://busaoai.digitalnvm.com").rstrip("/")
+
+
 def tem_chave_do_modelo() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())

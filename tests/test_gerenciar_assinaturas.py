@@ -117,7 +117,9 @@ def test_agente_grava_em_nome_de_quem_conversa(ligado, monkeypatch):
     falso = ClienteFalso([_pede({"acao": "adicionar", "linhas": ["371"]}), _fim("Pronto, você acompanha o *371*.")])
     monkeypatch.setattr(agente, "_cliente", falso)
 
-    assert agente.responder("web:abc", "acompanha o 371 pra mim").texto == "Pronto, você acompanha o *371*."
+    texto = agente.responder("web:abc", "acompanha o 371 pra mim").texto
+    assert texto.startswith("Pronto, você acompanha o *371*.\n🗺️ Veja o *371* no mapa ao vivo: https://")
+    assert texto.endswith("?linha=371")
     assert ligado.listar("web:abc") == [{"servico": "371", "stop_id": None}]
     assert ligado.listar("wa:5521999990000") == []
     assert json.loads(_resultado(falso)["content"])["adicionadas"] == ["371"]

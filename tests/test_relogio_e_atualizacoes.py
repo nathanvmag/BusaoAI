@@ -232,3 +232,58 @@ def test_rota_de_velocidade_e_relogio_na_lista(mundo, monkeypatch):
     [conv] = cliente.get("/v1/agente/conversas").json()["conversas"]
     assert conv["relogio"] == {"agora": INICIO_10, "hora": "10:05", "velocidade": 5, "andando": False,
                                "fim": "11:11", "acabou": False}
+
+
+# ------------------------------------------------------------------------ WhatsApp: um relógio por conversa
+
+def _responder_sem_modelo(monkeypatch):
+    monkeypatch.setattr(agente, "_responder", lambda cid, mensagem: agente.Resposta("ok"))
+
+
+def test_cada_conversa_do_whatsapp_tem_o_seu_relogio(mundo, monkeypatch):
+    _responder_sem_modelo(monkeypatch)
+    agente.responder("wa:5521111110000", "oi")
+    agente.responder("wa:5521222220000", "oi")
+    a, b = agente._conversa("wa:5521111110000"), agente._conversa("wa:5521222220000")
+    assert a.dia == b.dia == agente.dia_do_whatsapp() and a.relogio is None and b.relogio is None
+    inicio = agente.instante(a)
+    saida = acompanhar("wa:5521111110000", ["371"], "P1")     # só quem acompanha num ponto vê o relógio andar
+    assert a.relogio is not None and b.relogio is None
+    assert "mapa ao vivo" in saida["atualizacoes"] and "topo da tela" not in saida["atualizacoes"]
+    real = a.relogio["inicio_real"]
+    assert agente.instante(a, real + 300) == inicio + 300
+    assert agente.instante(b, real + 300) == inicio
+
+
+def test_whatsapp_nao_troca_o_dia_no_meio_da_conversa(mundo, monkeypatch):
+    _responder_sem_modelo(monkeypatch)
+    agente.responder("wa:5521111110000", "oi")
+    c = agente._conversa("wa:5521111110000")
+    c.mensagens = [{"role": "user", "content": "oi"}]
+    acompanhar("wa:5521111110000", ["371"], "P1")
+    relogio = c.relogio
+    agente.responder("wa:5521111110000", "e agora?")
+    assert c.relogio is relogio and c.mensagens                # o relógio segue andando e a conversa não recomeça
+
+
+def test_whatsapp_nao_recebe_mensagem_automatica(mundo, monkeypatch):
+    _responder_sem_modelo(monkeypatch)
+    agente.responder("wa:5521111110000", "oi")
+    acompanhar("wa:5521111110000", ["371"], "P1")
+    c = agente._conversa("wa:5521111110000")
+    atualizacoes.passo(c.relogio["inicio_real"] + 600)
+    assert textos("wa:5521111110000") == []
+    assert c.relogio is not None                               # o relógio continua, para o mapa seguir
+
+
+def test_whatsapp_retoma_o_relogio_de_quem_ja_acompanhava_num_ponto(mundo, monkeypatch):
+    _responder_sem_modelo(monkeypatch)
+    mundo.assinaturas.adicionar("wa:5521333330000", "371", "P1")   # assinatura de antes de o servidor reiniciar
+    agente.responder("wa:5521333330000", "oi")
+    assert agente._conversa("wa:5521333330000").relogio is not None
+
+
+def test_chat_sem_dia_continua_no_relogio_do_servico(mundo, monkeypatch):
+    _responder_sem_modelo(monkeypatch)
+    agente.responder("web:semdia", "oi")
+    assert agente._conversa("web:semdia").dia is None

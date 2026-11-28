@@ -26,7 +26,7 @@ from functools import lru_cache
 
 import anthropic
 
-from nucleo.tempo import epoch
+from nucleo.tempo import epoch, iso
 
 from . import assinaturas, ferramentas, voz
 from .servico import NaoEncontrado, SemDados, obter_servico
@@ -66,7 +66,7 @@ O que você faz, sempre com as ferramentas:
   Coordenadas: da localização compartilhada; de um lugar com nome, use buscar_pontos(texto=...) e pegue lat/lon do primeiro ponto; de um bairro ou lugar conhecido, use coordenadas aproximadas do centro dele.
   A viagem pode ser de outra pessoa ("minha tia está no Leme e quer vir até mim"): a origem é onde ESSA pessoa está, e o destino é onde ela quer chegar.
   Se a pessoa topar andar mais ("posso andar até outro ponto?"), chame planejar_viagem de novo com caminhada_max_m maior (até 1200).
-- Pino no mapa: mandar_no_mapa manda o ponto como localização do WhatsApp, que abre no Google Maps ou no Waze. Use em toda resposta de rota (embarque e desembarque) e quando pedirem onde fica um ponto.
+- Rota no mapa: mandar_no_mapa marca o embarque e o desembarque no mapa ao vivo da pessoa. O link desse mapa vai sozinho no fim da sua resposta: não escreva link nem diga que mandou pino ou localização. Use em toda resposta de rota, sempre com a linha no embarque.
 - Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
 - Linhas de um bairro: buscar_linhas.
 - Acompanhar linhas ("acompanha o 371 pra mim", "quais linhas eu sigo?", "para de acompanhar o 371"): gerenciar_assinaturas com acao adicionar, listar ou remover. Se nesta conversa a pessoa já falou de um ponto e a linha passa nele, mande o stop_id junto. Se não, acompanhe sem ponto: não pergunte o ponto só para isso.
@@ -108,12 +108,10 @@ Pega o *100* (sentido Central) no ponto Paula Freitas, a 375 m (5 min a pé).
 🕐 Passa às *11:14* (em 4 min) · 27 min de viagem
 🏁 Desce no Terminal Procópio Ferreira e chega lá por volta de *11:42*
 Outra opção: *415* às 11:14, chegando 11:47.
-📍 Mandei os dois pontos no mapa.
 
 Como ir de A para B quando nenhuma opção tem ônibus a caminho (proximo_onibus null em todas):
 O *552* e o *2338* levam até lá, saindo do ponto Ministro Viveiros de Castro (5 min a pé).
 Agora nenhum ônibus deles está vindo para esse ponto. Me chama de novo em uns 10 min que eu olho de novo.
-📍 Mandei o ponto no mapa.
 
 Regras da rota: no máximo UMA alternativa; cite no máximo 2 números de linha por resposta (nunca liste outras_linhas_sem_onibus_agora); diga sempre a hora de chegada quando houver; não fale em GPS, diga "nenhum ônibus vindo agora".
 
@@ -186,9 +184,9 @@ RESPONDER_EM_AUDIO = {
 MANDAR_NO_MAPA = {
     "name": "mandar_no_mapa",
     "description": (
-        "Manda pontos de ônibus como pino de localização do WhatsApp (abre no Google Maps ou no Waze). Use em toda "
-        "resposta de rota, com o embarque e o desembarque da opção recomendada, e quando a pessoa pedir onde fica um "
-        "ponto. Os pinos vão logo depois do seu texto."
+        "Marca a rota recomendada no mapa ao vivo da pessoa: o trecho entre o embarque e o desembarque. Use em toda "
+        "resposta de rota, com o embarque (com a linha) e o desembarque da opção recomendada. O link do mapa vai "
+        "sozinho no fim da resposta."
     ),
     "input_schema": {
         "type": "object",
@@ -318,6 +316,12 @@ def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
         saida["atualizacoes"] = (f"O replay deste sábado não tem GPS da linha {', '.join(fora_do_dia)}, então não há "
                                  f"previsão automática. Ele só tem as linhas {', '.join(do_dia)}. Diga isso e "
                                  f"sugira uma dessas linhas ou trocar o dia no topo da tela.")
+    elif com_ponto and conversa_id.startswith("wa:"):
+        # No WhatsApp a previsão não vira uma mensagem a cada 2 minutos: ela fica atualizando no mapa da pessoa.
+        if iniciar_relogio(conversa_id):
+            saida["atualizacoes"] = ("O relógio simulado desta conversa começou a andar. A previsão de chegada no ponto "
+                                     "fica atualizando sozinha no mapa ao vivo, pelo link que vai no fim da sua "
+                                     "resposta. Diga isso numa linha, sem escrever o link.")
     elif com_ponto:
         if iniciar_relogio(conversa_id):
             saida["atualizacoes"] = (f"Começaram: a cada 2 minutos do relógio simulado a pessoa recebe aqui a "
@@ -325,6 +329,57 @@ def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
                                      f"velocidade no topo da tela.")
     else:
         saida["atualizacoes"] = "Sem ponto não há previsão de chegada automática. Se quiser, pergunte qual é o ponto."
+
+
+# Ferramentas em que a pessoa falou de UMA linha: a resposta leva o link do mapa dessa linha.
+_COM_LINHA = ("onibus_da_linha", "proximos_onibus")
+
+
+def _linha_da_chamada(nome: str, entrada: dict):
+    """A linha de que a chamada trata, como está no roteiro, ou None."""
+    if nome in _COM_LINHA:
+        pedida = entrada.get("linha")
+    elif nome == assinaturas.DEFINICAO["name"] and entrada.get("acao") == "adicionar":
+        linhas = entrada.get("linhas") or []
+        pedida = linhas[0] if isinstance(linhas, list) and linhas else None
+    elif nome == MANDAR_NO_MAPA["name"]:
+        pedida = next((p.get("linha") for p in entrada.get("pontos") or [] if p.get("papel") == "embarque"), None)
+    else:
+        return None
+    try:
+        return assinaturas._normalizar_linha(pedida, assinaturas._linhas_conhecidas()) if pedida else None
+    except Exception:                       # sem as tabelas não há link, mas a resposta segue
+        return None
+
+
+def _guardar_viagem(conversa_id: str, pontos: list) -> None:
+    """A rota recomendada (embarque com a linha e desembarque) fica guardada para a página do mapa abrir com ela."""
+    try:
+        embarque = next((p for p in pontos if p.get("papel") == "embarque" and p.get("linha")), None)
+        desembarque = next((p for p in pontos if p.get("papel") == "desembarque"), None)
+        linha = _linha_da_chamada(MANDAR_NO_MAPA["name"], {"pontos": pontos})
+        if embarque and desembarque and linha:
+            from . import minhas_linhas
+            minhas_linhas.obter_acompanhadas().guardar_viagem(conversa_id, linha, embarque["stop_id"],
+                                                              desembarque["stop_id"])
+    except Exception:                      # a rota já foi respondida; sem a viagem a página abre só com a linha
+        log.exception("Não deu para guardar a viagem de %s", conversa_id[-6:])
+
+
+def _link_do_mapa(conversa_id: str, linha) -> str:
+    """A última linha da resposta: o mapa ao vivo da linha, na página da própria pessoa.
+
+    Quem monta o link é o código, nunca o modelo. A página abre no relógio simulado desta conversa
+    e com as linhas que a pessoa acompanha.
+    """
+    if not linha:
+        return ""
+    try:
+        from . import minhas_linhas
+        return f"\n🗺️ Veja o *{linha}* no mapa ao vivo: {minhas_linhas.link_da_linha(conversa_id, linha)}"
+    except Exception:
+        log.exception("Não deu para montar o link do mapa")
+        return ""
 
 
 def _texto(conteudo) -> str:
@@ -403,6 +458,36 @@ def _dia(dia: str) -> dict:
     raise ValueError(f"o replay não tem o dia {dia!r}")
 
 
+def dia_do_whatsapp():
+    """O sábado do replay das conversas do WhatsApp: `WHATSAPP_DIA_REPLAY` ou o primeiro com a rede inteira.
+
+    Devolve None fora do replay ou sem dados; aí a conversa segue no relógio do serviço, como antes.
+    """
+    from . import config
+    if config.FONTE != "replay":
+        return None
+    try:
+        dias = dias_do_replay()
+    except Exception:
+        log.warning("Sem os dias do replay: a conversa do WhatsApp usa o relógio do serviço")
+        return None
+    pedido = os.environ.get("WHATSAPP_DIA_REPLAY", "").strip()
+    for d in dias:
+        if d["dia"] == pedido:
+            return pedido
+    inteiros = [d["dia"] for d in dias if d["linhas"] is None]
+    return (inteiros or [d["dia"] for d in dias] or [None])[0]
+
+
+def _retomar_relogio(conversa_id: str) -> None:
+    """Quem já acompanhava uma linha num ponto (o servidor reiniciou) volta com o relógio andando."""
+    try:
+        if any(a["stop_id"] for a in assinaturas.obter_assinaturas().listar(conversa_id)):
+            iniciar_relogio(conversa_id)
+    except Exception:
+        log.exception("Não deu para retomar o relógio de %s", conversa_id[-6:])
+
+
 def instante(c: _Conversa, agora_real: float = None):
     """O "agora" da conversa: parado no início do dia até o relógio começar, depois andando na velocidade escolhida."""
     r = c.relogio
@@ -452,6 +537,11 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     porque as respostas anteriores falavam de outro horário.
     """
     c = _conversa(conversa_id)
+    retomar = False
+    if dia is None and c.dia is None and conversa_id.startswith("wa:"):
+        # No WhatsApp não há tela para escolher o dia: cada número ganha o seu relógio na primeira mensagem.
+        dia = dia_do_whatsapp()
+        retomar = dia is not None
     if dia is not None:
         d = _dia(dia)
         with c.trava:
@@ -459,7 +549,10 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
                 if c.dia is not None:
                     c.mensagens = []
                 c.dia, c.em, c.fim, c.relogio = dia, d["em"], d["fim"], None
+    if retomar:
+        _retomar_relogio(conversa_id)
     entrou = time.time()
+    entrou_sim = _hora_sim(c)
     # Consulta no início do minuto simulado: o GPS chega organizado por minuto, e assim o agente e as
     # atualizações automáticas veem os mesmos ônibus no mesmo minuto.
     em = instante(c)
@@ -483,8 +576,8 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
             while len(_audios) > MAX_AUDIOS:
                 _audios.popitem(last=False)
         c.transcricao += [
-            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
-            {"de": "busao", "texto": resposta.texto, "em": time.time(),
+            {"de": "pessoa", "texto": mensagem[:2000], "em": entrou, "hora_sim": entrou_sim},
+            {"de": "busao", "texto": resposta.texto, "em": time.time(), "hora_sim": _hora_sim(c),
              "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id,
              "pinos": resposta.pinos or []},
         ]
@@ -492,20 +585,31 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     return resposta
 
 
+def _hora_sim(c: _Conversa, em: float = None):
+    """O horário simulado da conversa em "HH:MM" do Rio, para o rodapé das mensagens. None sem sábado escolhido."""
+    em = instante(c) if em is None else em
+    return None if em is None else ferramentas.hora_local(em)
+
+
 def anotar_aviso(conversa_id: str, texto: str) -> None:
     """Um aviso aprovado pelo operador entra na conversa: aparece na tela e o modelo fica sabendo dele."""
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "aviso": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c),
+                              "aviso": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
         c.avisos = (c.avisos + [texto])[-5:]
 
 
-def anotar_atualizacao(conversa_id: str, texto: str) -> None:
-    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo."""
+def anotar_atualizacao(conversa_id: str, texto: str, em_sim: float = None) -> None:
+    """Atualização automática de uma linha acompanhada: só aparece na tela, não vai ao modelo.
+
+    `em_sim` é o instante simulado da previsão, para o rodapé bater com o "🕐" do texto.
+    """
     c = _conversa(conversa_id)
     with _trava_global:
-        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "atualizacao": True})
+        c.transcricao.append({"de": "busao", "texto": texto, "em": time.time(), "hora_sim": _hora_sim(c, em_sim),
+                              "atualizacao": True})
         del c.transcricao[:-MAX_TRANSCRICAO]
 
 
@@ -524,6 +628,24 @@ def _resumo_relogio(c: _Conversa):
     agora = instante(c)
     return {"agora": agora, "hora": ferramentas.hora_local(agora), "velocidade": c.velocidade,
             "andando": c.relogio is not None, "fim": ferramentas.hora_local(c.fim), "acabou": agora >= c.fim}
+
+
+def relogio_mais_recente():
+    """O relógio da conversa com relógio próprio usada por último (simulador ou WhatsApp), para o painel seguir.
+
+    Só o relógio: nada de mensagens, telefone ou id da conversa. None se nenhuma conversa escolheu um sábado.
+    """
+    with _trava_global:
+        candidatas = [(max([c.ultima] + [m["em"] for m in c.transcricao[-1:]]), cid, c)
+                      for cid, c in _conversas.items() if c.dia]
+        if not candidatas:
+            return None
+        _, cid, c = max(candidatas, key=lambda x: x[0])
+        r = _resumo_relogio(c)
+    em = _minuto(r["agora"])
+    return {"dia": c.dia, "hora": ferramentas.hora_local(em), "em": iso(em), "andando": r["andando"],
+            "velocidade": r["velocidade"], "acabou": r["acabou"],
+            "canal": "WhatsApp" if cid.startswith("wa:") else "simulador"}
 
 
 def conversas() -> list[dict]:
@@ -555,6 +677,7 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
         pedir_local = False
         fala = None
         pinos = []
+        linha_do_mapa = None
         try:
             for _ in range(MAX_PASSOS):
                 resposta = _obter_cliente().beta.messages.create(
@@ -590,7 +713,9 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     elif p.name == MANDAR_NO_MAPA["name"]:
                         try:
                             pinos = _pinos((p.input or {}).get("pontos", []))
-                            saida, erro = f"Combinado: {len(pinos)} pino(s) vão depois do seu texto.", False
+                            _guardar_viagem(conversa_id, (p.input or {}).get("pontos", []))
+                            saida, erro = ("Combinado: a rota está marcada no mapa ao vivo. O link vai sozinho no fim "
+                                           "da resposta; não escreva link nem fale de pino."), False
                         except ValueError as e:
                             saida, erro = f"Erro: {e}", True
                     elif p.name == RESPONDER_EM_AUDIO["name"]:
@@ -599,6 +724,8 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                             else ("Faltou a fala.", True)
                     else:
                         saida, erro = _executar(p.name, p.input or {})
+                    if not erro:
+                        linha_do_mapa = _linha_da_chamada(p.name, p.input or {}) or linha_do_mapa
                     chamadas.append(f"{p.name}({json.dumps(p.input, ensure_ascii=False)[:120]}){' ERRO' if erro else ''}")
                     resultados.append({"type": "tool_result", "tool_use_id": p.id, "content": saida, "is_error": erro})
                 c.mensagens.append({"role": "user", "content": resultados})
@@ -611,4 +738,6 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
             del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
-        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala, pinos=pinos or None)
+        texto = texto[:LIMITE_WHATSAPP - 200] + _link_do_mapa(conversa_id, linha_do_mapa)
+        # Os pontos não vão mais como pino de localização: a rota aparece no nosso mapa, pelo link acima.
+        return Resposta(texto, pedir_local, fala)

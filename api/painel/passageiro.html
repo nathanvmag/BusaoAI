@@ -1,0 +1,1056 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Busão AÍ · Minhas linhas</title>
+<link rel="icon" type="image/png" href="/icone.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  /* Identidade: a mesma do painel do operador. Paleta do manual de marca da Prefeitura do Rio (2025)
+     com a marca Busão AÍ, fonte do sistema e só modo claro, para a demo ficar igual em qualquer aparelho. */
+  :root {
+    color-scheme: light;
+    --azul: #13335a; --azul-medio: #2a688f; --azul-claro: #42b9eb; --cinza: #eceded;
+    --fundo: var(--cinza); --cartao: #ffffff; --tinta: #182a40; --suave: #56677b; --linha: #d5dbe2;
+    --marca: var(--azul); --marca-fundo: #e3edf7; --alerta: #b45309; --alerta-fundo: #fdf1dc;
+    --perigo: #b42318; --perigo-fundo: #fde8e6; --neutro-fundo: #eef1f4; --voce: #1a73e8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  /* A página é sempre a de celular. No celular ocupa a tela toda; em tela maior vira um aparelho de
+     390 × 844 (proporção de um iPhone comum), centralizado e encolhido para caber na altura da janela. */
+  html { background: var(--neutro-fundo); }
+  body { margin: 0; background: var(--fundo); color: var(--tinta);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; flex-direction: column; position: relative; overflow: hidden; }
+  @media (min-width: 481px) {
+    /* O overflow do html precisa ser diferente de visible; senão o navegador repassa o overflow do body para a
+       janela e o body não recorta os próprios cantos. O clip-path garante o recorte também do mapa. */
+    html { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    body { height: min(844px, calc(100vh - 48px)); width: auto; aspect-ratio: 390 / 844; flex: none;
+           border-radius: 28px; clip-path: inset(0 round 28px); isolation: isolate; }
+    /* A moldura fica num elemento à parte, porque o clip-path do body cortaria a sombra. */
+    html::before { content: ""; position: fixed; z-index: -1; pointer-events: none;
+                   height: min(844px, calc(100vh - 48px)); aspect-ratio: 390 / 844; border-radius: 28px;
+                   box-shadow: 0 0 0 1px var(--linha), 0 0 0 9px var(--azul), 0 18px 50px rgba(19,51,90,.3); }
+  }
+  button, input { font: inherit; color: inherit; }
+
+  header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+           padding: .55rem 2.9rem .55rem .9rem; padding-top: max(.55rem, env(safe-area-inset-top));
+           background: var(--azul); color: #fff; }
+  /* Triângulo no canto, como nas peças da Prefeitura e no painel do operador. */
+  header::after { content: ""; position: absolute; top: 0; right: 0; width: 2.1rem; height: 2.1rem;
+                  background: var(--azul-claro); clip-path: polygon(0 0, 100% 0, 100% 100%); }
+  .marca { display: flex; align-items: center; gap: .6rem; min-width: 0; flex: 1; }
+  .marca > h1 { overflow: hidden; text-overflow: ellipsis; }
+  .marca img { height: 40px; width: auto; display: block; }
+  h1 { margin: 0; font-size: .88rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; min-width: 0; }
+  h1 small { display: block; font-weight: 400; color: #b8cde3; font-size: .74rem; text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+  .relogio { flex: none; text-align: right; font-size: .7rem; color: #b8cde3; line-height: 1.3; white-space: nowrap; }
+  .relogio #atualizado { font-size: .64rem; }
+  .relogio b { display: inline-block; color: var(--azul); background: var(--azul-claro); padding: .02rem .45rem;
+               border-radius: 999px; font-weight: 700; font-size: .82rem; font-variant-numeric: tabular-nums; }
+  .ao-vivo { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: #ff6b5e; margin-right: .3rem;
+             vertical-align: middle; animation: pulsar 1.2s ease-in-out infinite; }
+  .ao-vivo[hidden] { display: none; }
+  @keyframes pulsar { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .ao-vivo { animation: none; } }
+
+  /* Avisos aprovados pelo operador: ficam por cima do mapa, na base, e na lista das linhas. */
+  .avisos-mapa { position: absolute; left: .6rem; right: 3.6rem; bottom: 1.6rem; z-index: 998; display: grid; gap: .4rem; }
+  .aviso-operador { background: var(--alerta-fundo); color: var(--tinta); border: 1px solid #f0cf94; border-left: 4px solid var(--alerta);
+                    border-radius: 8px; padding: .5rem .65rem; font-size: .82rem; line-height: 1.35; box-shadow: 0 4px 14px rgba(19,51,90,.18); }
+  .aviso-operador b { color: var(--alerta); }
+  .aviso-operador small { display: block; color: var(--suave); font-size: .72rem; margin-top: .15rem; }
+  .painel .aviso-operador { box-shadow: none; margin-bottom: .7rem; }
+  /* Linha aberta pelo link do WhatsApp e ainda não acompanhada. */
+  .convite { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 998;
+             background: var(--cartao); border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px;
+             padding: .5rem .65rem; font-size: .82rem; box-shadow: 0 4px 14px rgba(19,51,90,.18); }
+  .convite[hidden] { display: none; }
+  .convite span { flex: 1; min-width: 0; }
+  .convite .botao { background: var(--azul); color: #fff; }
+
+  /* O mapa ocupa todo o espaço entre o topo e a barra de baixo. As telas de "Minhas linhas" e "Adicionar linha"
+     abrem por cima dele, ocupando esse espaço inteiro, e fecham pelo botão "Mapa" ou tocando de novo na barra. */
+  .corpo { flex: 1; position: relative; min-height: 0; }
+  #mapa { position: absolute; inset: 0; background: var(--neutro-fundo); }
+  aside { position: absolute; inset: 0; z-index: 1000; background: var(--cartao);
+          display: flex; flex-direction: column; min-height: 0; }
+  aside[hidden] { display: none; }
+  .tela-topo { display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+               padding: .65rem 1rem; border-bottom: 1px solid var(--linha); }
+  .tela-topo h2 { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--azul); font-weight: 800; }
+  /* Triângulo como ponto-final, igual aos títulos do painel do operador. */
+  .tela-topo h2::after { content: ""; display: inline-block; width: .5em; height: .5em; margin-left: .3em;
+                         background: var(--azul-claro); clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+  .fechar { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--linha); background: none;
+            border-radius: 999px; padding: .3rem .75rem; cursor: pointer; font-size: .82rem; font-weight: 600; }
+  .fechar:hover { border-color: var(--marca); color: var(--marca); }
+  .painel { flex: 1; overflow-y: auto; padding: .8rem 1rem 1.5rem; }
+  .painel[hidden] { display: none; }
+
+  nav.barra { display: flex; background: var(--cartao); border-top: 1px solid var(--linha);
+              padding-bottom: env(safe-area-inset-bottom); position: relative; z-index: 1001; }
+  nav.barra button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .15rem;
+                     padding: .5rem .25rem .55rem; background: none; border: 0; cursor: pointer;
+                     color: var(--suave); font-size: .74rem; font-weight: 600; }
+  nav.barra svg { width: 22px; height: 22px; }
+  nav.barra button[aria-pressed="true"] { color: var(--azul); box-shadow: inset 0 3px 0 var(--azul-claro); }
+  .contador { position: absolute; top: .3rem; margin-left: 1.4rem; min-width: 1.1rem; height: 1.1rem; padding: 0 .3rem;
+              border-radius: 999px; background: var(--azul-claro); color: var(--azul); font-weight: 800; font-size: .68rem; line-height: 1.1rem; }
+  nav.barra .icone { position: relative; display: inline-flex; }
+
+  .aviso-mapa { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 999; font-size: .8rem;
+                background: var(--cartao); color: var(--tinta); border: 1px solid var(--linha); border-radius: 10px;
+                padding: .45rem .65rem; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+  .aviso-mapa[hidden] { display: none; }
+  .botao-local { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; cursor: pointer;
+                 background: #fff; color: #5f6763; border: 2px solid rgba(0,0,0,.2); background-clip: padding-box; }
+  .botao-local svg { width: 22px; height: 22px; }
+  .botao-local[data-estado="ativo"] { color: #1a73e8; }
+  .botao-local[data-estado="procurando"] svg { animation: piscar 1.2s ease-in-out infinite; }
+  .botao-local[data-estado="negado"] { color: #b42318; }
+  @keyframes piscar { 50% { opacity: .3; } }
+  .leaflet-popup-content:has(.balao) { margin: .5rem .65rem; }
+  .balao { font-size: .78rem; line-height: 1.3; width: 180px; }
+  .balao li > span { flex: 1; min-width: 0; }
+  .balao .icone-onibus { flex: none; width: 18px; height: 18px; align-self: center; }
+  .balao b { font-size: .82rem; white-space: nowrap; }
+  .balao ul { list-style: none; margin: .25rem 0 0; padding: 0; }
+  .balao li { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .12rem 0; }
+  .balao small { color: #5f6763; font-size: .7rem; }
+  /* Créditos do mapa numa linha só. */
+  .leaflet-control-attribution { font-size: 10px; white-space: nowrap; }
+
+  .aviso { font-size: .85rem; color: var(--suave); background: var(--neutro-fundo); border-radius: 8px; padding: .55rem .7rem;
+           margin-bottom: .8rem; }
+  .aviso button { background: none; border: 0; color: var(--marca); font-weight: 600; cursor: pointer; padding: 0; }
+
+  .cartao { border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px; padding: .75rem .8rem; margin-bottom: .7rem; }
+  /* A viagem planejada na conversa e os dois ônibus mais próximos. */
+  .viagem { margin-top: .55rem; padding: .55rem .65rem; background: var(--marca-fundo); border-radius: 8px; font-size: .86rem; line-height: 1.45; }
+  .viagem .rotulo { font-size: .7rem; font-weight: 800; color: var(--azul-medio); }
+  .viagem .tarifa { margin-top: .3rem; padding-top: .3rem; border-top: 1px solid #c9d9ea; color: var(--suave); font-size: .8rem; }
+  .viagem .tarifa b { color: var(--tinta); font-size: .95rem; }
+  .chegadas .frente { flex: none; width: 22px; height: 22px; align-self: center; }
+  .chegadas li > span:first-of-type { flex: 1; min-width: 0; }
+  .proximo { display: grid; justify-items: center; gap: 1px; }
+  .proximo i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fff;
+               border: 2.5px solid var(--c); box-shadow: 0 2px 6px rgba(19,51,90,.35); }
+  .proximo svg { width: 19px; height: 19px; }
+  .proximo span { background: var(--c); color: #fff; font: 700 10.5px/1.25 system-ui, sans-serif; padding: 0 .35rem; border-radius: 999px;
+                  white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .leaflet-tooltip.rotulo-viagem { background: var(--azul); color: #fff; border: 0; font-weight: 700; font-size: .72rem; padding: .12rem .45rem;
+                                   box-shadow: 0 2px 6px rgba(19,51,90,.35); }
+  .leaflet-tooltip.rotulo-viagem::before { border-top-color: var(--azul); }
+  .convite .linha-convite { display: flex; align-items: center; gap: .6rem; }
+  .convite .linha-convite + .linha-convite { margin-top: .45rem; padding-top: .45rem; border-top: 1px solid var(--linha); }
+  .cartao .recebe { font-size: .76rem; color: var(--suave); margin-top: .45rem; }
+  .cartao-topo { display: flex; align-items: center; gap: .55rem; }
+  .selo { min-width: 2.6rem; padding: .1rem .45rem; border-radius: 6px; color: #fff; font-weight: 700; text-align: center; font-size: .9rem; }
+  .cartao-topo .titulo { flex: 1; min-width: 0; }
+  .sentidos-linha { margin-top: .4rem; font-size: .86rem; line-height: 1.3; }
+  .cartao-topo small { color: var(--suave); }
+  .remover { background: none; border: 0; color: var(--suave); cursor: pointer; font-size: .8rem; padding: .25rem; }
+  .remover:hover { color: var(--perigo); }
+  .ponto { margin: .55rem 0 .35rem; font-size: .88rem; }
+  .ponto b { font-weight: 600; }
+  .ponto .tag { white-space: nowrap; display: inline-block; font-size: .72rem; color: var(--marca); background: var(--marca-fundo); border-radius: 999px; padding: .05rem .4rem; margin-left: .3rem; }
+  .ponto button { background: none; border: 0; color: var(--marca); cursor: pointer; padding: 0; font-size: .8rem; }
+  .chegadas { list-style: none; margin: 0; padding: 0; }
+  .chegadas li { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .3rem 0;
+                 border-top: 1px dashed var(--linha); font-size: .88rem; }
+  .chegadas li:first-child { border-top: 0; }
+  .min { font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
+  .min small { font-weight: 400; color: var(--suave); font-size: .78rem; }
+  .vazio { color: var(--suave); font-size: .85rem; padding: .3rem 0; }
+  .sub { color: var(--suave); font-size: .78rem; }
+
+  .busca { position: sticky; top: -.8rem; background: var(--cartao); padding: .1rem 0 .6rem; }
+  .busca input { width: 100%; padding: .6rem .75rem; border: 1px solid var(--linha); border-radius: 8px; background: var(--fundo); }
+  .resultado { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--linha); }
+  .resultado .info { flex: 1; min-width: 0; }
+  .resultado .info div { font-size: .88rem; }
+  .resultado .info small { display: block; color: var(--suave); font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .resultado .num { font-weight: 700; min-width: 3.2rem; }
+  .botao { border: 1px solid var(--marca); color: var(--marca); background: none; border-radius: 999px; padding: .25rem .7rem;
+           cursor: pointer; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+  .botao.ativo { background: var(--azul); color: #fff; }
+
+  .acoes { display: flex; gap: .4rem; align-items: center; }
+  .detalhes-btn { background: none; border: 1px solid var(--linha); border-radius: 999px; padding: .2rem .6rem; cursor: pointer;
+                  font-size: .8rem; color: var(--tinta); }
+  .detalhes-btn:hover { border-color: var(--marca); color: var(--marca); }
+
+  #detalhe { position: absolute; inset: 0; background: var(--cartao); display: flex; flex-direction: column; z-index: 5; }
+  #detalhe[hidden] { display: none; }
+  .detalhe-topo { display: flex; align-items: center; gap: .55rem; padding: .7rem 1rem; border-bottom: 1px solid var(--linha); }
+  .voltar { background: none; border: 0; cursor: pointer; font-size: 1.2rem; line-height: 1; padding: .1rem .3rem .1rem 0; color: var(--suave); }
+  .detalhe-topo .titulo { flex: 1; min-width: 0; }
+  .detalhe-topo .titulo small { display: block; color: var(--suave); font-size: .78rem; }
+  .sentidos { display: flex; gap: .4rem; padding: .6rem 1rem; border-bottom: 1px solid var(--linha); overflow-x: auto; }
+  .sentidos button { border: 1px solid var(--linha); background: none; border-radius: 999px; padding: .3rem .75rem; cursor: pointer;
+                     font-size: .82rem; white-space: nowrap; }
+  .sentidos button[aria-pressed="true"] { color: #fff; border-color: transparent; }
+  .paradas { list-style: none; margin: 0; padding: .4rem 1rem 1.5rem; overflow-y: auto; flex: 1; }
+  .paradas li { position: relative; padding: .45rem 0 .45rem 1.6rem; cursor: pointer; font-size: .88rem; }
+  .paradas li::before { content: ""; position: absolute; left: .45rem; top: 0; bottom: 0; width: 3px; background: var(--cor-linha); }
+  .paradas li:first-child::before { top: 50%; }
+  .paradas li:last-child::before { bottom: 50%; }
+  .paradas li::after { content: ""; position: absolute; left: .17rem; top: 50%; width: 9px; height: 9px; margin-top: -6.5px;
+                       border-radius: 50%; background: var(--cartao); border: 2px solid var(--cor-linha); }
+  .paradas li.ref::after { width: 13px; height: 13px; margin-top: -8.5px; left: .05rem; border-width: 3px; }
+  .paradas li:hover { background: var(--neutro-fundo); }
+  .paradas .nome { display: block; }
+  .paradas .sub { display: block; }
+  .paradas .tag { font-size: .7rem; color: var(--marca); background: var(--marca-fundo); border-radius: 999px; padding: .02rem .4rem; margin-left: .3rem; }
+  .paradas .chega { font-size: .72rem; color: #fff; background: var(--cor-linha); border-radius: 999px; padding: .02rem .4rem; margin-left: .3rem; }
+
+  .onibus { display: grid; place-items: center; border-radius: 6px; color: #fff; font: 700 11px/1 system-ui, sans-serif;
+            border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .voce { width: 16px; height: 16px; border-radius: 50%; background: var(--voce); border: 3px solid #fff;
+          box-shadow: 0 0 0 6px rgba(26,115,232,.2); }
+  footer { font-size: .72rem; color: var(--suave); padding: .5rem 1rem; border-top: 1px solid var(--linha); }
+</style>
+</head>
+<body>
+<header>
+  <div class="marca">
+    <img alt="Busão AÍ" width="52" height="40" src="/logo.png">
+    <h1>Minhas linhas<small id="origem">Mapa ao vivo</small></h1>
+  </div>
+  <div class="relogio">
+    <div>Horário simulado</div>
+    <div><span class="ao-vivo" id="andando" hidden></span><b id="hora">--:--</b></div>
+    <div id="atualizado">carregando…</div>
+  </div>
+</header>
+
+<div class="corpo">
+  <div id="mapa" role="application" aria-label="Mapa das linhas acompanhadas"></div>
+  <div class="aviso-mapa" id="aviso-mapa" hidden></div>
+  <div class="convite" id="convite" hidden></div>
+  <div class="avisos-mapa" id="avisos-mapa" aria-live="polite"></div>
+  <aside id="tela" hidden>
+    <div class="tela-topo">
+      <h2 id="tela-titulo">Minhas linhas</h2>
+      <button class="fechar" onclick="fecharTela()" aria-label="Esconder e voltar para o mapa">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
+        Mapa
+      </button>
+    </div>
+    <section class="painel" id="aba-linhas">
+      <div id="avisos-lista"></div>
+      <div class="aviso" id="aviso-local">Procurando sua localização…</div>
+      <div id="cartoes"></div>
+    </section>
+    <section class="painel" id="aba-adicionar" hidden>
+      <div class="busca"><input id="busca" type="search" placeholder="Número da linha, bairro ou rua" autocomplete="off"></div>
+      <div id="resultados"></div>
+    </section>
+    <footer>Dados de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos com horário simulado (demonstração). Os avisos só saem depois que uma pessoa da operação aprova.</footer>
+    <section id="detalhe" hidden aria-label="Detalhes da linha">
+      <div class="detalhe-topo">
+        <button class="voltar" onclick="fecharDetalhes()" aria-label="Voltar para minhas linhas">←</button>
+        <span class="selo" id="detalhe-selo"></span>
+        <div class="titulo"><div id="detalhe-nome"></div><small id="detalhe-resumo"></small></div>
+      </div>
+      <div class="sentidos" id="detalhe-sentidos" role="group" aria-label="Sentido"></div>
+      <ul class="paradas" id="detalhe-paradas"></ul>
+    </section>
+  </aside>
+</div>
+
+<nav class="barra" aria-label="Navegação">
+  <button data-aba="linhas" aria-pressed="false">
+    <span class="icone">
+      <span id="icone-barra"></span>
+      <span class="contador" id="contador" hidden></span>
+    </span>
+    Minhas linhas
+  </button>
+  <button data-aba="adicionar" aria-pressed="false">
+    <span class="icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg></span>
+    Adicionar linha
+  </button>
+</nav>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const TOKEN = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
+// A primeira linha leva o azul da marca; as outras, cores que se distinguem dele no mapa.
+const CORES = ["#13335a", "#b45309", "#2a688f", "#b42318", "#0e7490", "#7c3aed", "#4d7c0f", "#a21caf"];
+const LINHA_DO_LINK = (new URLSearchParams(location.search).get("linha") || "").trim().toUpperCase();
+const ATUALIZAR_MS = 15000;
+
+const estado = {
+  linhas: [],          // linhas no mapa: as acompanhadas e, se houver, a linha aberta pelo link
+  acompanhadas: [],    // só as que a pessoa acompanha (as que recebem aviso)
+  avisos: [],          // avisos aprovados pelo operador para essas linhas
+  viagens: {},         // servico -> {embarque, desembarque}: a viagem planejada na conversa
+  tarifa: null,        // tarifa de referência do ônibus municipal, em reais
+  foco: null,          // a linha aberta pelo link do WhatsApp (?linha=371)
+  mapas: {},           // servico -> {tracados:[{shape_id,destino,desenho,pontos}]}
+  camadas: {},         // servico -> L.layerGroup com traçado e pontos
+  onibus: {},          // servico -> L.layerGroup com os ônibus
+  referencia: {},      // servico -> {ponto, escolhido, distancia_m}
+  chegadas: {},        // servico -> resposta de /previsoes
+  voce: null,          // {lat, lon}
+  em: null,            // instante simulado, em ms
+  enquadrado: false,
+};
+
+// ---------------------------------------------------------------- utilidades
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const cor = (servico) => CORES[Math.max(0, estado.linhas.indexOf(servico)) % CORES.length];
+// As consultas vão no relógio da pessoa: o da conversa dela no chat, quando existe; senão, o do serviço.
+const noRelogio = () => (estado.emIso ? `&em=${encodeURIComponent(estado.emIso)}` : "");
+
+async function api(caminho, opcoes = {}) {
+  const r = await fetch(caminho, opcoes);
+  if (!r.ok) throw new Error(`${r.status} em ${caminho}`);
+  return r.json();
+}
+
+function distanciaM(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function textoDistancia(m) {
+  if (m == null) return "";
+  return m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace(".", ",")} km`;
+}
+
+function idadeGps(isoGps) {
+  if (!isoGps || !estado.em) return "";
+  const min = (estado.em - Date.parse(isoGps)) / 60000;
+  if (min < 1) return "GPS agora mesmo";
+  return `GPS há ${Math.round(min)} min`;
+}
+
+function textoMinutos(m) {
+  if (m <= 0.5) return "chegando";
+  return `${Math.round(m)} min`;
+}
+
+// ---------------------------------------------------------------- mapa
+const mapa = L.map("mapa", { zoomControl: true, zoomSnap: 0.5 }).setView([-22.91, -43.3], 11);
+mapa.zoomControl.setPosition("topleft");
+// Mapa base do OpenStreetMap: sem chave. A CARTO passou a exigir chave de API.
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: 'GPS: SMTR · &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(mapa);
+mapa.attributionControl.setPrefix('<a href="https://leafletjs.com/">Leaflet</a>');
+mapa.on("popupopen", () => { $("#aviso-mapa").hidden = true; });
+let marcadorVoce = null;
+
+function desenharLinha(servico) {
+  estado.camadas[servico]?.remove();
+  const grupo = L.layerGroup();
+  const c = cor(servico);
+  for (const t of estado.mapas[servico].tracados) {
+    L.polyline(t.desenho, { color: c, weight: 4, opacity: .75 }).addTo(grupo);
+    for (const p of t.pontos) {
+      L.circleMarker([p.lat, p.lon], { radius: 4, color: c, weight: 2, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(`${esc(p.stop_name || "Ponto")} · ${esc(servico)} sentido ${esc(t.destino)}`)
+        .on("click", () => escolherPonto(servico, p))
+        .addTo(grupo);
+    }
+  }
+  estado.camadas[servico] = grupo.addTo(mapa);
+}
+
+// ---------------------------------------------------------------- a viagem planejada na conversa
+const camadaViagens = L.layerGroup().addTo(mapa);
+const A_PE_M_POR_MIN = 80;     // o mesmo passo que o agente usa na conta da caminhada
+
+// O pedaço do traçado entre o embarque e a descida, e quantos pontos há entre eles.
+function trechoDaViagem(s) {
+  const v = estado.viagens?.[s];
+  if (!v) return null;
+  for (const t of estado.mapas[s]?.tracados || []) {
+    const i = t.pontos.findIndex((p) => p.stop_id === v.embarque.stop_id);
+    const j = t.pontos.findIndex((p) => p.stop_id === v.desembarque.stop_id);
+    if (i < 0 || j <= i) continue;
+    const perto = (p) => t.desenho.reduce((m, q, k) => { const d = (q[0] - p.lat) ** 2 + (q[1] - p.lon) ** 2; return d < m.d ? { d, k } : m; }, { d: Infinity, k: 0 }).k;
+    const a = perto(t.pontos[i]), b = perto(t.pontos[j]);
+    if (a < b) return { pontos: j - i, desenho: t.desenho.slice(a, b + 1) };
+  }
+  return { pontos: null, desenho: [[v.embarque.lat, v.embarque.lon], [v.desembarque.lat, v.desembarque.lon]] };
+}
+
+function desenharViagens() {
+  camadaViagens.clearLayers();
+  for (const s of estado.linhas) {
+    const v = estado.viagens?.[s], trecho = trechoDaViagem(s);
+    if (!v || !trecho) continue;
+    L.polyline(trecho.desenho, { color: "#42b9eb", weight: 10, opacity: .9, lineCap: "round", interactive: false }).addTo(camadaViagens);
+    L.polyline(trecho.desenho, { color: cor(s), weight: 4, opacity: 1, interactive: false }).addTo(camadaViagens);
+    for (const [p, rotulo] of [[v.embarque, "Embarque"], [v.desembarque, "Descida"]]) {
+      L.circleMarker([p.lat, p.lon], { radius: 8, color: "#13335a", weight: 4, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(`${rotulo} · ${esc(p.nome)}`, { permanent: true, direction: "top", offset: [0, -8], className: "rotulo-viagem" })
+        .addTo(camadaViagens);
+    }
+    // O caminho a pé de onde a pessoa está até o embarque.
+    if (estado.voce) L.polyline([[estado.voce.lat, estado.voce.lon], [v.embarque.lat, v.embarque.lon]],
+      { color: "#1a73e8", weight: 3, dashArray: "3 8", interactive: false }).addTo(camadaViagens);
+  }
+}
+
+const reais = (v) => v == null ? "" : `R$ ${Number(v).toFixed(2).replace(".", ",")}`;
+
+function blocoViagem(s) {
+  const v = estado.viagens?.[s];
+  if (!v) return "";
+  const trecho = trechoDaViagem(s);
+  const aPe = estado.voce ? distanciaM(estado.voce, v.embarque) : null;
+  const ate = aPe != null ? `Ande ${textoDistancia(aPe)} (${Math.max(1, Math.round(aPe / A_PE_M_POR_MIN))} min a pé) até` : "Embarque em";
+  return `<div class="viagem"><div class="rotulo">Sua viagem na ${esc(s)}</div>
+    <div>${ate} <b>${esc(v.embarque.nome)}</b></div>
+    <div>Desça em <b>${esc(v.desembarque.nome)}</b>${trecho?.pontos ? ` · ${trecho.pontos} ponto${trecho.pontos === 1 ? "" : "s"} depois` : ""}</div>
+    ${estado.tarifa != null ? `<div class="tarifa">Total da viagem: <b>${reais(estado.tarifa)}</b> · uma tarifa de ônibus municipal, sem baldeação (valor de referência)</div>` : ""}</div>`;
+}
+
+// Ônibus de frente: para-brisa, letreiro, faróis, rodas e retrovisores.
+function iconeDeFrente(c = "currentColor", classe = "frente") {
+  return `<svg class="${classe}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="4.5" y="2.8" width="15" height="15.7" rx="2.6"/><path d="M4.5 12.6h15M8 5.6h8"/>
+    <circle cx="8" cy="15.6" r="1" fill="${c}"/><circle cx="16" cy="15.6" r="1" fill="${c}"/>
+    <path d="M7.2 18.5v2.3M16.8 18.5v2.3M2.4 8v3.2M21.6 8v3.2"/></svg>`;
+}
+
+// Os dois próximos ônibus a chegar no ponto da pessoa, por linha: id do veículo -> minutos.
+function proximosDaLinha(s) {
+  const vistos = new Map();
+  for (const c of estado.chegadas[s]?.chegadas || []) {
+    if (!vistos.has(c.id_veiculo)) vistos.set(c.id_veiculo, c.minutos);
+    if (vistos.size === 2) break;
+  }
+  return vistos;
+}
+
+const destaques = L.layerGroup().addTo(mapa);
+function desenharReferencias() {
+  destaques.clearLayers();
+  for (const s of estado.linhas) {
+    const ref = estado.referencia[s];
+    if (!ref) continue;
+    L.circleMarker([ref.ponto.lat, ref.ponto.lon], { radius: 9, color: cor(s), weight: 4, fillColor: "#fff", fillOpacity: 1 })
+      .bindTooltip(`Seu ponto da ${esc(s)}: ${esc(ref.ponto.stop_name || "ponto")}`)
+      .addTo(destaques);
+  }
+}
+
+// Plaquinhas: uma só por linha, recalculada a cada zoom ou arraste do mapa. Ela vai no ônibus da linha à vista
+// mais perto do centro da tela; os outros ônibus viram um ponto pequeno da cor da linha. Se a linha não tem
+// ônibus à vista, a plaquinha (com contorno, para não parecer um ônibus) vai sobre o próprio traçado.
+const veiculosPorLinha = {};   // servico -> lista de veículos da última consulta
+
+function desenharOnibus(servico, resposta) {
+  veiculosPorLinha[servico] = resposta.veiculos;
+  redesenharOnibus();
+  if (estado.detalhe?.servico === servico) renderizarDetalhes();
+}
+
+function popupOnibus(servico, v) {
+  return `<b>${esc(servico)}</b> ${v.destino ? "sentido " + esc(v.destino) : "fora de um traçado conhecido"}<br>${esc(idadeGps(v.ultimo_gps))}`;
+}
+
+function plaquinha(servico, { contorno = false } = {}) {
+  const c = cor(servico);
+  const estilo = contorno ? `background:#fff;color:${c};border-color:${c}` : `background:${c}`;
+  return L.divIcon({
+    className: "", iconSize: [34, 20], iconAnchor: [17, 10],
+    html: `<div class="onibus" style="${estilo};width:34px;height:20px">${esc(servico)}</div>`,
+  });
+}
+
+function pontoDoTracadoAVista(servico, limites, centro) {
+  // O vértice do traçado à vista mais perto do centro da tela.
+  let melhor = null, menor = Infinity;
+  for (const t of estado.mapas[servico]?.tracados || []) {
+    for (const [lat, lon] of t.desenho) {
+      if (!limites.contains([lat, lon])) continue;
+      const d = (lat - centro.lat) ** 2 + (lon - centro.lng) ** 2;
+      if (d < menor) { menor = d; melhor = { lat, lon, destino: t.destino }; }
+    }
+  }
+  return melhor;
+}
+
+function redesenharOnibus() {
+  if (estado.semDesenho) return;      // um ciclo está buscando posição e previsão: desenha quando as duas chegarem
+  for (const s of Object.keys(estado.onibus)) { estado.onibus[s].remove(); delete estado.onibus[s]; }
+  const limites = mapa.getBounds();
+  const centro = mapa.getCenter();
+  const aoCentro = (v) => (v.lat - centro.lat) ** 2 + (v.lon - centro.lng) ** 2;
+
+  for (const s of estado.linhas) {
+    const grupo = L.layerGroup();
+    const c = cor(s);
+    const veiculos = veiculosPorLinha[s] || [];
+    const proximos = proximosDaLinha(s);
+    const ref = estado.referencia[s];
+    const visiveis = veiculos.filter((v) => limites.contains([v.lat, v.lon]) && !proximos.has(v.id_veiculo));
+    const comPlaca = visiveis.length ? visiveis.reduce((a, b) => (aoCentro(a) <= aoCentro(b) ? a : b)) : null;
+    for (const v of veiculos) {
+      if (proximos.has(v.id_veiculo)) {
+        // Os dois que chegam primeiro no ponto da pessoa: ônibus de frente, com os minutos que faltam.
+        const falta = ref ? ` · ${textoDistancia(distanciaM(v, ref.ponto))} do ponto` : "";
+        L.marker([v.lat, v.lon], { zIndexOffset: 800, icon: L.divIcon({ className: "", iconSize: [56, 46], iconAnchor: [28, 16],
+          html: `<div class="proximo" style="--c:${c}"><i>${iconeDeFrente(c, "")}</i><span>${esc(s)} · ${textoMinutos(proximos.get(v.id_veiculo))}</span></div>` }) })
+          .bindPopup(`${popupOnibus(s, v)}<br>Chega ao seu ponto em <b>${textoMinutos(proximos.get(v.id_veiculo))}</b>${falta}`).addTo(grupo);
+      } else if (v === comPlaca) {
+        L.marker([v.lat, v.lon], { icon: plaquinha(s), zIndexOffset: 500 }).bindPopup(popupOnibus(s, v)).addTo(grupo);
+      } else {
+        L.circleMarker([v.lat, v.lon], { radius: 4, color: "#fff", weight: 1.5, fillColor: c, fillOpacity: 1 })
+          .bindPopup(popupOnibus(s, v)).addTo(grupo);
+      }
+    }
+    // Sem ônibus à vista: a plaquinha (com contorno, para não parecer um ônibus) vai sobre o traçado.
+    if (!comPlaca && !veiculos.some((v) => proximos.has(v.id_veiculo) && limites.contains([v.lat, v.lon]))) {
+      const p = pontoDoTracadoAVista(s, limites, centro);
+      if (p) {
+        L.marker([p.lat, p.lon], { icon: plaquinha(s, { contorno: true }), zIndexOffset: 400 })
+          .bindTooltip(`Linha ${esc(s)} sentido ${esc(p.destino)} · nenhum ônibus aqui agora`).addTo(grupo);
+      }
+    }
+    estado.onibus[s] = grupo.addTo(mapa);
+  }
+}
+mapa.on("moveend", redesenharOnibus);
+
+function enquadrar() {
+  mapa.invalidateSize();
+  const limites = L.latLngBounds([]);
+  const quais = estado.foco && estado.mapas[estado.foco] ? [estado.foco] : estado.linhas;
+  // Com viagem planejada, o mapa abre no trecho dela (e em você, se a localização estiver ligada).
+  const comViagem = quais.filter((s) => estado.viagens?.[s]);
+  if (comViagem.length) {
+    for (const s of comViagem) trechoDaViagem(s).desenho.forEach((p) => limites.extend(p));
+    if (estado.voce) limites.extend([estado.voce.lat, estado.voce.lon]);
+    if (limites.isValid()) mapa.fitBounds(limites, { padding: [36, 36] });
+    return;
+  }
+  for (const s of quais) for (const t of estado.mapas[s]?.tracados || []) t.desenho.forEach((p) => limites.extend(p));
+  if (estado.voce && !estado.foco) limites.extend([estado.voce.lat, estado.voce.lon]);
+  if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
+}
+
+// ---------------------------------------------------------------- ponto de referência
+function pontosDaLinha(servico) {
+  return (estado.mapas[servico]?.tracados || []).flatMap((t) => t.pontos.map((p) => ({ ...p, destino: t.destino })));
+}
+
+function pontoMaisPerto(servico) {
+  if (!estado.voce) return null;
+  let melhor = null;
+  for (const p of pontosDaLinha(servico)) {
+    const d = distanciaM(estado.voce, p);
+    if (!melhor || d < melhor.distancia_m) melhor = { ponto: p, distancia_m: d, escolhido: false };
+  }
+  return melhor;
+}
+
+function recalcularReferencias() {
+  const mudaram = [];
+  for (const s of estado.linhas) {
+    const atual = estado.referencia[s];
+    if (atual?.escolhido) {
+      if (estado.voce) atual.distancia_m = distanciaM(estado.voce, atual.ponto);
+      continue;
+    }
+    const novo = pontoMaisPerto(s);
+    if (novo && novo.ponto.stop_id !== atual?.ponto.stop_id) mudaram.push(s);
+    if (novo) estado.referencia[s] = novo;
+  }
+  return mudaram;
+}
+
+async function escolherPonto(servico, ponto) {
+  const destino = pontosDaLinha(servico).find((p) => p.stop_id === ponto.stop_id)?.destino;
+  estado.referencia[servico] = {
+    ponto: { ...ponto, destino }, escolhido: true,
+    distancia_m: estado.voce ? distanciaM(estado.voce, ponto) : null,
+  };
+  desenharReferencias();
+  await atualizarChegadas([servico]);
+  mostrarBalaoDoPonto(servico);
+}
+
+// Ônibus de lado: carroceria comprida, fileira de janelas, porta e duas rodas.
+function iconeOnibus(c = "currentColor", classe = "icone-onibus") {
+  return `<svg class="${classe}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 17V8a2.5 2.5 0 0 1 2.5-2.5h12.2a2 2 0 0 1 1.8 1.1L21 9.8V17"/>
+    <path d="M3 17h18"/>
+    <path d="M3 11h15.5M21 11h-2.5V7.2"/>
+    <path d="M7.5 5.5V11M12 5.5V11"/>
+    <circle cx="7" cy="17.5" r="1.9" fill="${c}"/><circle cx="17" cy="17.5" r="1.9" fill="${c}"/></svg>`;
+}
+
+// Ao tocar num ponto no mapa, a previsão aparece ali mesmo, num balão, sem sair do mapa.
+function mostrarBalaoDoPonto(servico) {
+  const ref = estado.referencia[servico];
+  if (!ref) return;
+  const r = estado.chegadas[servico];
+  let corpo = `<div class="sub">Calculando…</div>`;
+  if (r?.erro) corpo = `<div><small>Não foi possível calcular agora.</small></div>`;
+  else if (r && !r.chegadas.length) corpo = `<div><small>Nenhum ônibus com GPS recente vindo para este ponto.</small></div>`;
+  else if (r) corpo = `<ul>${r.chegadas.map((c) => `<li>${iconeOnibus(cor(servico))}<span>sentido ${esc(c.destino)}<br><small>${esc(idadeGps(c.ultimo_gps))}</small></span>
+      <b>${textoMinutos(c.minutos)}</b></li>`).join("")}</ul>`;
+  L.popup({ offset: [0, -6], maxWidth: 200, autoPanPadding: [16, 16] })
+    .setLatLng([ref.ponto.lat, ref.ponto.lon])
+    .setContent(`<div class="balao"><b style="color:${cor(servico)}">${esc(servico)}</b> · ${esc(ref.ponto.stop_name || "Ponto")}${corpo}</div>`)
+    .openOn(mapa);
+}
+
+function voltarParaLocalizacao(servico) {
+  delete estado.referencia[servico];
+  recalcularReferencias();
+  desenharReferencias();
+  atualizarChegadas([servico]);
+}
+
+// ---------------------------------------------------------------- dados
+async function carregarLinhas() {
+  const r = await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}`);
+  aplicarRelogio(r);
+  estado.acompanhadas = r.linhas;
+  estado.avisos = r.avisos || [];
+  estado.pontos = r.pontos || {};
+  estado.viagens = r.viagens || {};
+  estado.tarifa = r.tarifa ?? null;
+  if (estado.foco === null) estado.foco = await linhaDoLink();
+  estado.linhas = estado.foco && !r.linhas.includes(estado.foco) ? [...r.linhas, estado.foco] : r.linhas;
+  atualizarContador();
+  renderizarAvisos();
+  renderizarConvite();
+  for (const s of Object.keys(estado.camadas)) {
+    if (!estado.linhas.includes(s)) {
+      estado.camadas[s].remove(); delete estado.camadas[s];
+      estado.onibus[s]?.remove(); delete estado.onibus[s];
+      delete estado.referencia[s]; delete estado.chegadas[s]; delete veiculosPorLinha[s];
+    }
+  }
+  renderizarDetalhes();
+  await Promise.all(estado.linhas.map(async (s) => {
+    if (!estado.mapas[s]) estado.mapas[s] = await api(`/v1/linhas/${encodeURIComponent(s)}/mapa`);
+  }));
+  estado.linhas.forEach(desenharLinha);
+  pontosDaConversa();
+  recalcularReferencias();
+  desenharReferencias();
+  desenharViagens();
+  if (!estado.enquadrado && estado.linhas.length) { enquadrar(); estado.enquadrado = true; }
+  renderizarCartoes();
+  renderizarResultados();
+  await Promise.all([atualizarOnibus(), atualizarChegadas(estado.linhas)]);
+}
+
+async function atualizarOnibus() {
+  await Promise.all(estado.linhas.map(async (s) => {
+    try { desenharOnibus(s, await api(`/v1/veiculos?servico=${encodeURIComponent(s)}${noRelogio()}`)); } catch (e) { console.warn(e); }
+  }));
+  $("#atualizado").textContent = `posições das ${$("#hora").textContent}`;
+}
+
+// O relógio é o da conversa da pessoa (chat ou WhatsApp). Quando ela acompanha uma linha num ponto, ele anda.
+function aplicarRelogio(r) {
+  estado.emIso = r.em;
+  estado.em = Date.parse(r.em);
+  $("#hora").textContent = r.hora_local;
+  $("#andando").hidden = !r.relogio?.andando;
+  estado.andando = Boolean(r.relogio?.andando);
+  estado.velocidade = r.relogio?.velocidade || 1;
+  const origem = { wa: "Do seu WhatsApp", web: "Do seu chat" }[r.canal] || "Mapa ao vivo";
+  $("#origem").textContent = r.relogio?.andando ? `${origem} · ${r.relogio.velocidade}x` : origem;
+}
+
+// A linha que veio no link (?linha=371): vale se existir. Devolve "" quando não há ou não existe.
+async function linhaDoLink() {
+  if (!LINHA_DO_LINK) return "";
+  for (const s of [LINHA_DO_LINK, LINHA_DO_LINK.padStart(3, "0")]) {
+    try { estado.mapas[s] = estado.mapas[s] || await api(`/v1/linhas/${encodeURIComponent(s)}/mapa`); return s; } catch (e) { /* tenta a próxima grafia */ }
+  }
+  return "";
+}
+
+// O ponto que a pessoa escolheu ao acompanhar a linha no chat vira o ponto de referência aqui.
+function pontosDaConversa() {
+  // O embarque da viagem planejada vale mais que o ponto da assinatura.
+  const escolhidos = { ...(estado.pontos || {}) };
+  for (const [s, v] of Object.entries(estado.viagens || {})) escolhidos[s] = v.embarque.stop_id;
+  for (const [s, stopId] of Object.entries(escolhidos)) {
+    if (estado.referencia[s]?.escolhido) continue;
+    const p = pontosDaLinha(s).find((x) => x.stop_id === stopId);
+    if (p) estado.referencia[s] = { ponto: p, escolhido: true, distancia_m: estado.voce ? distanciaM(estado.voce, p) : null };
+  }
+}
+
+function renderizarAvisos() {
+  const html = estado.avisos.map((a) => `<div class="aviso-operador" role="status"><b>Aviso da linha ${esc(a.servico)}</b><br>${esc(a.texto)}
+    <small>Aprovado pela operação antes de chegar a você.</small></div>`).join("");
+  $("#avisos-lista").innerHTML = html;
+  $("#avisos-mapa").innerHTML = estado.avisos.slice(0, 2).map((a) =>
+    `<div class="aviso-operador" role="status"><b>Aviso da linha ${esc(a.servico)}</b><br>${esc(a.texto)}</div>`).join("");
+}
+
+function renderizarConvite() {
+  const s = estado.foco;
+  const linhas = [];
+  if (s && !estado.acompanhadas.includes(s)) linhas.push(`<div class="linha-convite"><span>Acompanhe a linha <b>${esc(s)}</b> para receber os avisos dela.</span>
+    <button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button></div>`);
+  // A viagem sai de onde a pessoa está: sem a localização, a página pede.
+  if (!estado.voce && estado.linhas.some((l) => estado.viagens?.[l])) linhas.push(`<div class="linha-convite"><span>Ligue a localização para ver o caminho a pé até o embarque.</span>
+    <button class="botao" onclick="acompanharLocalizacao()">Usar localização</button></div>`);
+  const caixa = $("#convite");
+  caixa.hidden = !linhas.length;
+  caixa.innerHTML = linhas.join("");
+}
+
+async function atualizarChegadas(servicos) {
+  await Promise.all(servicos.map(async (s) => {
+    const ref = estado.referencia[s];
+    if (!ref) { delete estado.chegadas[s]; return; }
+    try {
+      estado.chegadas[s] = await api(`/v1/pontos/${encodeURIComponent(ref.ponto.stop_id)}/previsoes?servico=${encodeURIComponent(s)}&limite=3${noRelogio()}`);
+      estado.em = Date.parse(estado.chegadas[s].em);
+    } catch (e) { estado.chegadas[s] = { erro: true }; }
+  }));
+  redesenharOnibus();
+  renderizarCartoes();
+}
+
+// ---------------------------------------------------------------- cartões
+function renderizarCartoes() {
+  const caixa = $("#cartoes");
+  if (!estado.linhas.length) {
+    caixa.innerHTML = `<div class="vazio">Você ainda não acompanha nenhuma linha. <button class="botao" onclick="mostrarAba('adicionar')">Adicionar linha</button></div>`;
+    return;
+  }
+  caixa.innerHTML = estado.linhas.map((s) => {
+    const ref = estado.referencia[s];
+    const sentidos = (estado.mapas[s]?.tracados || []).map((t) => t.destino).filter(Boolean);
+    let ponto = `<div class="ponto vazio">Toque num ponto da linha no mapa para ver quando o ônibus passa.</div>`;
+    let lista = "";
+    if (ref) {
+      ponto = `<div class="ponto"><b>${esc(ref.ponto.stop_name || "Ponto sem nome")}</b>
+        ${ref.distancia_m != null ? `<span class="sub">· ${textoDistancia(ref.distancia_m)}</span>` : ""}
+        ${ref.escolhido ? `<span class="tag">ponto escolhido</span>` : `<span class="tag">mais perto de você</span>`}
+        ${ref.escolhido && estado.voce ? `<div><button onclick="voltarParaLocalizacao('${esc(s)}')">Voltar para minha localização</button></div>` : ""}
+      </div>`;
+      const r = estado.chegadas[s];
+      if (!r) lista = `<div class="vazio">Calculando…</div>`;
+      else if (r.erro) lista = `<div class="vazio">Não foi possível calcular agora.</div>`;
+      else if (!r.chegadas.length) lista = `<div class="vazio">Nenhum ônibus com GPS recente vindo para este ponto.</div>`;
+      else lista = `<ul class="chegadas">${r.chegadas.slice(0, 2).map((c) => `
+        <li>${iconeDeFrente(cor(s))}<span>sentido ${esc(c.destino)}<br><span class="sub">${esc(distanciaDoOnibus(s, c, ref.ponto))}${c.pontos_a_frente} ponto${c.pontos_a_frente === 1 ? "" : "s"} antes · ${esc(idadeGps(c.ultimo_gps))}</span></span>
+            <span class="min">${textoMinutos(c.minutos)} <small>${horaDe(c.chegada_prevista)}</small></span></li>`).join("")}</ul>`;
+    }
+    return `<div class="cartao">
+      <div class="cartao-topo">
+        <span class="selo" style="background:${cor(s)}">${esc(s)}</span>
+        <div class="titulo"></div>
+        <div class="acoes">
+          <button class="detalhes-btn" onclick="abrirDetalhes('${esc(s)}')" aria-label="Ver todos os pontos da linha ${esc(s)}">Detalhes</button>
+          ${estado.acompanhadas.includes(s)
+            ? `<button class="remover" onclick="remover('${esc(s)}')" aria-label="Deixar de acompanhar a linha ${esc(s)}">Remover</button>`
+            : `<button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button>`}
+        </div>
+      </div>
+      <div class="sentidos-linha">${esc(sentidos.join(" ↔ ") || "Linha " + s)}</div>${blocoViagem(s)}${ponto}${lista}
+      <div class="recebe">${estado.acompanhadas.includes(s) ? "Você recebe os avisos desta linha aqui e na conversa." : "Aberta pelo link. Acompanhe para receber os avisos."}</div></div>`;
+  }).join("");
+}
+
+// A que distância do ponto o ônibus está agora, pela posição do GPS dele.
+function distanciaDoOnibus(s, chegada, ponto) {
+  const v = (veiculosPorLinha[s] || []).find((x) => x.id_veiculo === chegada.id_veiculo);
+  return v ? `a ${textoDistancia(distanciaM(v, ponto))} · ` : "";
+}
+
+function horaDe(iso) {
+  return new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+}
+
+// ---------------------------------------------------------------- detalhes da linha: todos os pontos, por sentido
+estado.detalhe = null;   // {servico, sentido: índice do traçado}
+
+function abrirDetalhes(servico) {
+  const tracados = estado.mapas[servico]?.tracados || [];
+  if (!tracados.length) return;
+  // Abre no sentido do ponto de referência, se houver.
+  const ref = estado.referencia[servico];
+  const doRef = ref ? tracados.findIndex((t) => t.pontos.some((p) => p.stop_id === ref.ponto.stop_id)) : -1;
+  estado.detalhe = { servico, sentido: Math.max(0, doRef) };
+  $("#detalhe").hidden = false;
+  renderizarDetalhes();
+  const limites = L.latLngBounds(tracados.flatMap((t) => t.desenho));
+  if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
+}
+
+function fecharDetalhes() {
+  estado.detalhe = null;
+  $("#detalhe").hidden = true;
+}
+
+function trocarSentido(i) {
+  estado.detalhe.sentido = i;
+  renderizarDetalhes();
+}
+
+function renderizarDetalhes() {
+  const d = estado.detalhe;
+  if (!d) return;
+  if (!estado.linhas.includes(d.servico)) { fecharDetalhes(); return; }
+  const s = d.servico, c = cor(s);
+  const tracados = estado.mapas[s].tracados;
+  const t = tracados[d.sentido] || tracados[0];
+  const ref = estado.referencia[s];
+  // Quantos ônibus deste sentido têm cada ponto como o próximo.
+  const proximos = {};
+  for (const v of veiculosPorLinha[s] || []) {
+    if (v.proximo_ponto && v.destino === t.destino) proximos[v.proximo_ponto] = (proximos[v.proximo_ponto] || 0) + 1;
+  }
+  const naLinha = (veiculosPorLinha[s] || []).filter((v) => v.destino === t.destino).length;
+
+  $("#detalhe-selo").textContent = s;
+  $("#detalhe-selo").style.background = c;
+  $("#detalhe-nome").textContent = tracados.map((x) => x.destino).filter(Boolean).join(" ↔ ");
+  $("#detalhe-resumo").textContent = `Sentido ${t.destino}: ${t.pontos.length} pontos · ${naLinha} ônibus agora`;
+  $("#detalhe-sentidos").innerHTML = tracados.map((x, i) => {
+    const ativo = x === t;
+    return `<button aria-pressed="${ativo}" style="${ativo ? `background:${c}` : ""}" onclick="trocarSentido(${i})">sentido ${esc(x.destino)}</button>`;
+  }).join("");
+  const lista = $("#detalhe-paradas");
+  lista.style.setProperty("--cor-linha", c);
+  lista.innerHTML = t.pontos.map((p, i) => {
+    const eRef = ref && ref.ponto.stop_id === p.stop_id;
+    const dist = estado.voce ? `<span class="sub">${textoDistancia(distanciaM(estado.voce, p))} de você</span>` : "";
+    const chega = proximos[p.stop_id] ? `<span class="chega">${proximos[p.stop_id] > 1 ? proximos[p.stop_id] + " ônibus" : "ônibus"} chegando</span>` : "";
+    return `<li class="${eRef ? "ref" : ""}" onclick="escolherDoDetalhe(${i})">
+      <span class="nome">${esc(p.stop_name || "Ponto sem nome")}${eRef ? `<span class="tag">seu ponto</span>` : ""}${chega}</span>${dist}</li>`;
+  }).join("");
+}
+
+function escolherDoDetalhe(i) {
+  const d = estado.detalhe;
+  const t = estado.mapas[d.servico].tracados[d.sentido];
+  const p = t.pontos[i];
+  fecharDetalhes();
+  fecharTela();
+  mapa.setView([p.lat, p.lon], Math.max(mapa.getZoom(), 16));
+  escolherPonto(d.servico, p);
+}
+
+// ---------------------------------------------------------------- adicionar e remover (as assinaturas da conversa)
+let ultimaBusca = { q: null, linhas: [] };
+let atraso = null;
+
+async function buscar(q) {
+  const r = await api(`/v1/linhas/busca?q=${encodeURIComponent(q)}&limite=80`);
+  ultimaBusca = { q, linhas: r.linhas, total: r.total };
+  renderizarResultados();
+}
+
+function renderizarResultados() {
+  const caixa = $("#resultados");
+  if (ultimaBusca.q === null) return;
+  if (!ultimaBusca.linhas.length) { caixa.innerHTML = `<div class="vazio">Nenhuma linha encontrada.</div>`; return; }
+  const mais = ultimaBusca.total > ultimaBusca.linhas.length ? `<div class="sub">Mostrando ${ultimaBusca.linhas.length} de ${ultimaBusca.total}. Refine a busca.</div>` : "";
+  caixa.innerHTML = ultimaBusca.linhas.map((l) => {
+    const ativa = estado.acompanhadas.includes(l.servico);
+    return `<div class="resultado">
+      <span class="num">${esc(l.servico)}</span>
+      <div class="info"><div>${esc(l.sentidos.join(" ↔ "))}</div>${l.passa_por.length ? `<small>passa por ${esc(l.passa_por.join(" · "))}</small>` : ""}</div>
+      <button class="botao ${ativa ? "ativo" : ""}" onclick="${ativa ? `remover('${esc(l.servico)}')` : `adicionar('${esc(l.servico)}')`}">${ativa ? "Acompanhando" : "Acompanhar"}</button>
+    </div>`;
+  }).join("") + mais;
+}
+
+async function adicionar(servico) {
+  await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}/${encodeURIComponent(servico)}`, { method: "PUT" });
+  estado.enquadrado = false;
+  await carregarLinhas();
+}
+
+async function remover(servico) {
+  if (estado.foco === servico) estado.foco = "";
+  await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}/${encodeURIComponent(servico)}`, { method: "DELETE" });
+  await carregarLinhas();
+}
+
+$("#busca").addEventListener("input", (e) => {
+  clearTimeout(atraso);
+  atraso = setTimeout(() => buscar(e.target.value.trim()), 250);
+});
+
+// ---------------------------------------------------------------- telas e barra de baixo
+let telaAberta = null;   // "linhas", "adicionar" ou null quando o mapa está à vista
+
+function mostrarAba(nome) {
+  telaAberta = nome;
+  $("#tela").hidden = false;
+  $("#tela-titulo").textContent = nome === "linhas" ? "Minhas linhas" : "Adicionar linha";
+  document.querySelectorAll("nav.barra button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.aba === nome)));
+  $("#aba-linhas").hidden = nome !== "linhas";
+  $("#aba-adicionar").hidden = nome !== "adicionar";
+  if (nome !== "linhas") fecharDetalhes();
+  if (nome === "adicionar" && ultimaBusca.q === null) buscar("");
+  if (nome === "adicionar") $("#busca").focus();
+}
+
+function fecharTela() {
+  telaAberta = null;
+  fecharDetalhes();
+  $("#tela").hidden = true;
+  document.querySelectorAll("nav.barra button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+}
+
+// Tocar na aba que já está aberta esconde a tela e volta para o mapa.
+document.querySelectorAll("nav.barra button").forEach((b) => b.addEventListener("click", () => {
+  if (telaAberta === b.dataset.aba) fecharTela(); else mostrarAba(b.dataset.aba);
+}));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && telaAberta) fecharTela(); });
+
+$("#icone-barra").outerHTML = iconeOnibus("currentColor", "");
+
+function atualizarContador() {
+  const c = $("#contador");
+  c.hidden = !estado.acompanhadas.length;
+  c.textContent = estado.acompanhadas.length;
+}
+
+// ---------------------------------------------------------------- localização em tempo real
+function semLocalizacao(motivo) {
+  const texto = `${esc(motivo)} Toque num ponto da linha no mapa para ver quando o ônibus passa.`;
+  $("#aviso-local").innerHTML = texto;
+  const aviso = $("#aviso-mapa");
+  aviso.innerHTML = texto;
+  aviso.hidden = Boolean(LINHA_DO_LINK);     // com a linha do link aberta, o convite para acompanhar ocupa esse lugar
+  setTimeout(() => { aviso.hidden = true; }, 8000);
+}
+
+// A localização em tempo real é acompanhada com watchPosition: cada vez que a pessoa anda, o ponto mais perto de
+// cada linha e a previsão são recalculados. O botão ◎ no mapa pede a permissão de novo (alguns navegadores, como o
+// Safari do iPhone, só mostram o pedido depois de um toque) e, com a localização já ativa, centraliza o mapa em você.
+let observador = null;
+let circuloPrecisao = null;
+
+function aoMudarDeLugar(pos) {
+  const primeira = !estado.voce;
+  estado.voce = { lat: pos.coords.latitude, lon: pos.coords.longitude, precisao_m: pos.coords.accuracy };
+  const onde = [estado.voce.lat, estado.voce.lon];
+  const icone = L.divIcon({ className: "", html: '<div class="voce"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+  if (!marcadorVoce) marcadorVoce = L.marker(onde, { icon: icone, zIndexOffset: 1000 }).bindTooltip("Você").addTo(mapa);
+  else marcadorVoce.setLatLng(onde);
+  if (!circuloPrecisao) circuloPrecisao = L.circle(onde, { radius: pos.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: .08, interactive: false }).addTo(mapa);
+  else circuloPrecisao.setLatLng(onde).setRadius(pos.coords.accuracy);
+  $("#aviso-local").innerHTML = `Usando sua localização em tempo real. Toque em outro ponto no mapa para planejar outra viagem.`;
+  $("#aviso-mapa").hidden = true;
+  botaoLocal.estado("ativo");
+  const mudaram = recalcularReferencias();
+  desenharReferencias();
+  desenharViagens();
+  renderizarConvite();
+  if (primeira) enquadrar();
+  if (mudaram.length) atualizarChegadas(mudaram); else renderizarCartoes();
+  if (estado.detalhe) renderizarDetalhes();
+}
+
+function aoFalharLocalizacao(erro) {
+  if (erro.code === 1) {
+    botaoLocal.estado("negado");
+    pararDeObservar();
+    semLocalizacao("Sem permissão para usar sua localização. Libere a localização para este site no navegador e toque em ◎ no mapa.");
+  } else if (!estado.voce) {
+    // Sinal fraco ou demora: o watchPosition continua tentando sozinho.
+    botaoLocal.estado("procurando");
+    semLocalizacao("Ainda procurando sua localização…");
+  }
+}
+
+function pararDeObservar() {
+  if (observador !== null) navigator.geolocation.clearWatch(observador);
+  observador = null;
+}
+
+function acompanharLocalizacao() {
+  if (!("geolocation" in navigator)) { semLocalizacao("Este navegador não informa a localização."); return; }
+  if (!window.isSecureContext) { semLocalizacao("A localização só funciona pelo link com https."); return; }
+  pararDeObservar();
+  botaoLocal.estado("procurando");
+  observador = navigator.geolocation.watchPosition(aoMudarDeLugar, aoFalharLocalizacao,
+    { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+
+const BotaoLocal = L.Control.extend({
+  options: { position: "bottomright" },
+  onAdd() {
+    const b = L.DomUtil.create("button", "botao-local");
+    b.type = "button";
+    b.title = "Minha localização";
+    b.setAttribute("aria-label", "Minha localização");
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>`;
+    L.DomEvent.disableClickPropagation(b);
+    L.DomEvent.on(b, "click", () => {
+      if (estado.voce) mapa.setView([estado.voce.lat, estado.voce.lon], Math.max(mapa.getZoom(), 16));
+      else acompanharLocalizacao();
+    });
+    this._botao = b;
+    return b;
+  },
+  estado(nome) { if (this._botao) this._botao.dataset.estado = nome; },
+});
+const botaoLocal = new BotaoLocal().addTo(mapa);
+acompanharLocalizacao();
+
+// ---------------------------------------------------------------- início
+carregarLinhas().catch((e) => {
+  console.error(e);
+  $("#cartoes").innerHTML = `<div class="vazio">Não foi possível abrir suas linhas. Confira o link que você recebeu no WhatsApp.</div>`;
+  $("#atualizado").textContent = "sem conexão";
+});
+// A cada ciclo a página confere o relógio, as linhas (a pessoa pode ter mudado no WhatsApp) e os avisos novos.
+// Posição e previsão são buscadas juntas e desenhadas de uma vez, para o ônibus nunca aparecer num lugar novo
+// com os minutos do instante anterior. Com o relógio andando, o ciclo acelera junto com a velocidade dele.
+function esperaDoCiclo() {
+  return estado.andando ? Math.max(4000, Math.round(20000 / (estado.velocidade || 1))) : ATUALIZAR_MS;
+}
+
+async function ciclo() {
+  try {
+    const r = await api(`/v1/minhas-linhas/${encodeURIComponent(TOKEN)}`);
+    if (r.linhas.join() !== estado.acompanhadas.join()) {
+      await carregarLinhas();
+    } else {
+      const mudouOMinuto = r.em !== estado.emIso;
+      aplicarRelogio(r);
+      estado.avisos = r.avisos || [];
+      renderizarAvisos();
+      if (mudouOMinuto || !estado.desenhadoEm) {
+        estado.semDesenho = true;
+        try { await Promise.all([atualizarOnibus(), atualizarChegadas(estado.linhas)]); }
+        finally { estado.semDesenho = false; }
+        estado.desenhadoEm = estado.emIso;
+        redesenharOnibus();
+        renderizarCartoes();
+        if (estado.detalhe) renderizarDetalhes();
+      }
+    }
+  } catch (e) { console.warn(e); $("#atualizado").textContent = "sem conexão, tentando de novo"; }
+  setTimeout(ciclo, esperaDoCiclo());
+}
+setTimeout(ciclo, esperaDoCiclo());
+</script>
+</body>
+</html>
