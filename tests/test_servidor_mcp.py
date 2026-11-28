@@ -64,3 +64,27 @@ def test_app_sobe_de_novo_com_um_gerente_novo():
     for _ in range(2):
         with TestClient(app) as c:
             assert c.get("/v1/saude").status_code == 200
+
+
+# O Claude recusou o conector com um 405 na verificação: nada fora do POST pode dar 405.
+
+def test_pre_voo_head_e_delete_nao_dao_405(cliente):
+    assert cliente.options("/mcp").status_code == 204
+    assert cliente.head("/mcp").status_code == 200
+    assert cliente.delete("/mcp").status_code == 204
+    assert cliente.options("/mcp").headers["access-control-allow-origin"] == "*"
+
+
+def test_get_no_protocolo_novo_descreve_o_servidor(cliente):
+    for cabecalhos in ({"MCP-Protocol-Version": "2026-07-28", "Accept": "application/json, text/event-stream"},
+                       {"Accept": "text/html"}):
+        r = cliente.get("/mcp", headers=cabecalhos)
+        assert r.status_code == 200
+        assert r.json()["autenticacao"] == "nenhuma"
+        assert "buscar_pontos" in r.json()["ferramentas"]
+
+
+def test_post_leva_cors(cliente):
+    r = cliente.post("/mcp", headers=CABECALHOS, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "*"
