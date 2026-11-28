@@ -13,6 +13,7 @@ Duas formas de conectar:
 import json
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import anyio
 import mcp_types as tipos
@@ -21,7 +22,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, Streamable
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from . import config, ferramentas
@@ -104,13 +105,19 @@ async def _chamar(_ctx, params: tipos.CallToolRequestParams) -> tipos.CallToolRe
     return resultado
 
 
+SITE = "https://busaoai.digitalnvm.com"
+# A logo do painel do operador num quadrado com o azul da marca. É também o favicon do site:
+# é dali que vários clientes (o Claude, por exemplo) tiram a imagem do conector.
+ICONE = Path(__file__).resolve().parent / "painel" / "icone.png"
+
 servidor = Server(
     "busao-ai",
     version=config.VERSAO,
-    title="Busão AÍ · ônibus do Rio",
-    description="Pontos, linhas e previsão de chegada dos ônibus do Rio de Janeiro.",
+    title="Busão AÍ",
+    description="Monitor Inteligente da Mobilidade: pontos, linhas e previsão de chegada dos ônibus do Rio de Janeiro.",
     instructions=INSTRUCOES,
-    website_url="https://busaoai.digitalnvm.com",
+    website_url=SITE,
+    icons=[tipos.Icon(src=f"{SITE}/icone.png", mime_type="image/png", sizes=["512x512"])],
     on_list_tools=_listar,
     on_call_tool=_chamar,
 )
@@ -210,6 +217,13 @@ def _fora_do_protocolo(pedido: Request):
 
 http = _Http()
 rota = Route(CAMINHO, endpoint=http)
+
+
+def _icone(_pedido):
+    return FileResponse(ICONE, media_type="image/png", headers={"Cache-Control": "public, max-age=86400", **CORS})
+
+
+rotas_do_icone = [Route("/icone.png", _icone), Route("/favicon.ico", _icone)]
 
 
 async def _stdio():

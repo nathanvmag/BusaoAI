@@ -88,3 +88,15 @@ def test_post_leva_cors(cliente):
     r = cliente.post("/mcp", headers=CABECALHOS, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "*"
+
+
+def test_nome_e_logo_do_servidor(cliente):
+    r = _rpc(cliente, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                     "clientInfo": {"name": "teste", "version": "0"}})
+    assert r["serverInfo"]["title"] == "Busão AÍ"
+    assert r["serverInfo"]["icons"][0]["src"].endswith("/icone.png")
+    for caminho in ("/icone.png", "/favicon.ico"):
+        imagem = cliente.get(caminho)
+        assert imagem.status_code == 200
+        assert imagem.headers["content-type"] == "image/png"
+        assert imagem.content[:8] == b"\x89PNG\r\n\x1a\n"
