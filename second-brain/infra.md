@@ -2,6 +2,7 @@
 
 > **Como ficou de verdade (28/11, 14h30).** O servidor já tinha um nginx servindo outros sites e não tinha Docker. Para não arriscar o que roda ali, o serviço foi publicado como unidade do systemd atrás desse nginx, com certificado do certbot. O Docker continua valendo para rodar na máquina de quem desenvolve.
 >
+> - Endereço: <https://busaoai.digitalnvm.com>. O DNS fica no Cloudflare, com o proxy desligado.
 > - Código em `/opt/busaoai/app`, ambiente Python em `/opt/busaoai/venv`.
 > - Variáveis em `/etc/busaoai.env`, legível só pelo root.
 > - Triagens e decisões em `/var/lib/busaoai/busao.sqlite`.

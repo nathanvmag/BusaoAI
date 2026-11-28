@@ -139,15 +139,13 @@ Todo o código deste repositório foi escrito no dia 28/11/2026, depois das 10h.
 
 ## Deploy
 
-**<https://31-97-86-43.sslip.io>**
-
-O endereço definitivo será <https://busaoai.digitalnvm.com>, assim que o DNS do domínio apontar para o servidor.
+**<https://busaoai.digitalnvm.com>**
 
 O serviço roda em replay: reproduz o GPS da SMTR dos sábados dos casos, e o horário simulado aparece em toda tela e em toda resposta.
 
 ### Exemplo para testar
 
-**1. Previsão de chegada.** Abra <https://31-97-86-43.sslip.io/docs>, vá em `POST /v1/previsoes`, clique em "Try it out" e envie:
+**1. Previsão de chegada.** Abra <https://busaoai.digitalnvm.com/docs>, vá em `POST /v1/previsoes`, clique em "Try it out" e envie:
 
 ```json
 {
@@ -159,7 +157,7 @@ O serviço roda em replay: reproduz o GPS da SMTR dos sábados dos casos, e o ho
 
 A resposta traz a chegada prevista em cada ponto: 14:10:29, 14:11:09 e 14:12:03 (UTC). São as três primeiras linhas de `entregas/previsoes-caso-adicional.csv`. Troque `feita_em` e a resposta muda, porque a conta é refeita a cada chamada.
 
-**2. Eventos e triagem.** Abra <https://31-97-86-43.sslip.io/operador>:
+**2. Eventos e triagem.** Abra <https://busaoai.digitalnvm.com/operador>:
 
 1. No campo "Número da linha", digite `371` e clique em "Ver linha". Aparecem os intervalos por sentido e os eventos detectados.
 2. Na "Fila de triagem" estão os alertas que o agente já investigou. Clique em "consultas do agente" para ver o que ele consultou antes de recomendar.
