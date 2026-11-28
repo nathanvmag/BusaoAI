@@ -46,6 +46,18 @@ O agente já rodou com o modelo de verdade nos 10 eventos da linha 371 do caso a
 
 **Agente do passageiro**, pelo WhatsApp (Cloud API da Meta, em `/webhooks/whatsapp`) e pela rota `POST /v1/agente/conversa`. Ele usa seis ferramentas sobre a mesma API: buscar pontos por nome ou localização, próximos ônibus num ponto, ônibus de uma linha, linhas que ligam uma origem a um destino, previsão para quem já está no ônibus e busca de linhas.
 
+**Servidor MCP**, em `/mcp`: as mesmas seis ferramentas do agente do passageiro, para quem quiser usar a própria IA (Claude, ChatGPT, Cursor ou qualquer cliente MCP) em vez do nosso WhatsApp. São só consultas, sem gravar nada, e não passam pelo nosso modelo. Como conectar:
+
+- **Remoto** (Streamable HTTP): adicione o conector com a URL `https://busaoai.digitalnvm.com/mcp`. No Claude Code: `claude mcp add --transport http busao-ai https://busaoai.digitalnvm.com/mcp`.
+- **Local** (stdio), com o repositório e as dependências instaladas: `python -m api.servidor_mcp`. Num arquivo de configuração de cliente MCP:
+
+```json
+{"mcpServers": {"busao-ai": {"command": "python", "args": ["-m", "api.servidor_mcp"], "cwd": "/caminho/do/repositorio",
+                              "env": {"RELOGIO_INICIAL": "2026-01-03T14:10:00Z"}}}}
+```
+
+Depois é só perguntar à IA, por exemplo: "quando passa o 371 no Maracanã?".
+
 ## O que ainda falta
 
 - Uma pessoa do time decidir os alertas triados, para gerar o `decisoes.csv`.
@@ -69,11 +81,11 @@ Um serviço Python só, em Docker.
 | --- | --- |
 | `preparo/` | Transforma os dados brutos nas tabelas: roteiro, tempos por trecho e GPS do replay |
 | `nucleo/` | A previsão e tudo de que ela depende. Uma função só atende o CSV e a API |
-| `api/` | Rotas HTTP (FastAPI) |
+| `api/` | Rotas HTTP (FastAPI), WhatsApp e servidor MCP |
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
 | `agente/` | Agente de triagem: ferramentas, laço e registro das decisões |
-| `tests/` | 295 testes automáticos |
+| `tests/` | 310 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
