@@ -15,7 +15,7 @@ import duckdb
 from nucleo.tempo import epoch
 
 from . import config
-from .servico import NaoEncontrado, obter_servico
+from .servico import NaoEncontrado, SemDados, obter_servico
 
 RIO = ZoneInfo("America/Sao_Paulo")
 
@@ -65,7 +65,8 @@ def _nome_ponto(stop_id: str) -> str:
 
 
 def _resumo_ponto(p, distancia=None):
-    item = {"stop_id": p["stop_id"], "nome": p["nome"], "linhas": p["linhas"][:15]}
+    item = {"stop_id": p["stop_id"], "nome": p["nome"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5),
+            "linhas": p["linhas"][:15]}
     if len(p["linhas"]) > 15:
         item["mais_linhas"] = len(p["linhas"]) - 15
     if distancia is not None:
@@ -184,6 +185,128 @@ def linhas_entre(origem_stop_ids: list, destino_stop_ids: list):
         "aprendido nos dados, sem a espera no ponto. caminhada_m soma a caminhada até o embarque e depois do desembarque.")}
 
 
+CAMINHADA_MAX_M = 600
+METROS_POR_MIN = 80          # passo de quem anda na rua, contando esquina e sinal
+
+
+def _perto_de(lat, lon, raio_m):
+    """Pontos a até raio_m de uma coordenada, com a distância em linha reta."""
+    return {p["stop_id"]: d for p in _pontos().values()
+            if (d := _distancia_m(lat, lon, p["lat"], p["lon"])) <= raio_m}
+
+
+def _ponto_no_mapa(stop_id, distancia_m):
+    p = _pontos()[stop_id]
+    return {"nome": p["nome"], "stop_id": stop_id, "lat": round(p["lat"], 5), "lon": round(p["lon"], 5),
+            "caminhada_m": round(distancia_m), "caminhada_min": max(1, round(distancia_m / METROS_POR_MIN))}
+
+
+def planejar_viagem(origem_lat: float, origem_lon: float, destino_lat: float, destino_lon: float,
+                    caminhada_max_m: int = CAMINHADA_MAX_M):
+    """Como ir de A até B agora, de ônibus direto, já com a conta da caminhada, da espera e da viagem.
+
+    Parte dos ônibus que estão rodando: para cada linha que liga pontos perto da origem a pontos
+    perto do destino, pega a previsão de cada veículo ao longo do trajeto e escolhe o ponto de
+    embarque que a pessoa alcança a pé antes dele. Assim aparece o ônibus que passa num ponto um
+    pouco mais longe, mas chega antes. As opções vêm pela hora de chegada ao destino.
+    """
+    em = agora()
+    raio = max(200, min(int(caminhada_max_m or CAMINHADA_MAX_M), 1200))
+    origens = _perto_de(origem_lat, origem_lon, raio)
+    destinos = _perto_de(destino_lat, destino_lon, raio)
+    if not origens or not destinos:
+        return {"opcoes": [], "aviso": f"Não há ponto de ônibus a até {raio} m da {'origem' if not origens else 'destino'}."}
+
+    roteiro = obter_servico().roteiro
+    servico = obter_servico()
+    no_papel = {}            # (linha, sentido) -> melhor par embarque/desembarque pelo tempo típico
+    tracados_uteis = set()
+    for origem, d_o in origens.items():
+        for shape_id in roteiro.por_ponto.get(origem, ()):
+            t = roteiro.tracados[shape_id]
+            for i in t.indices.get(origem, ()):
+                for destino, d_d in destinos.items():
+                    if not any(j > i for j in t.indices.get(destino, ())):
+                        continue
+                    j = min(j for j in t.indices[destino] if j > i)
+                    tracados_uteis.add(shape_id)
+                    viagem = float(t.acumulado_s[j] - t.acumulado_s[i]) / 60
+                    custo = viagem + (d_o + d_d) / METROS_POR_MIN
+                    chave = (t.servico, t.destino)
+                    if chave not in no_papel or custo < no_papel[chave]["_custo"]:
+                        no_papel[chave] = {"_custo": custo, "linha": t.servico, "sentido": t.destino,
+                                           "viagem_min": round(viagem), "embarque": _ponto_no_mapa(origem, d_o),
+                                           "desembarque": _ponto_no_mapa(destino, d_d), "proximo_onibus": None,
+                                           "total_min": None}
+    if not no_papel:
+        return {"opcoes": [], "aviso": "Nenhuma linha direta liga esses lugares, mesmo andando até "
+                f"{raio} m. Pode precisar de baldeação, que ainda não calculo."}
+
+    # Cada ônibus rodando num traçado útil: em que ponto perto da origem dá para pegá-lo a tempo?
+    com_onibus = {}          # (linha, sentido) -> lista de opções, uma por veículo
+    for linha in sorted({c[0] for c in no_papel}):
+        try:
+            veiculos = servico.veiculos(em, linha)["veiculos"]
+        except (NaoEncontrado, SemDados):
+            continue
+        for v in veiculos:
+            if v["shape_id"] not in tracados_uteis:
+                continue
+            try:
+                pv = servico.prever_veiculo(em, v["id_veiculo"], quantos=150)
+            except (NaoEncontrado, SemDados):
+                continue
+            prev = pv["previsoes"]
+            melhor = None
+            for a, pa in enumerate(prev):
+                o = pa["stop_id"]
+                if o not in origens:
+                    continue
+                sai = max(pa["minutos"], 0.0)
+                if sai < origens[o] / METROS_POR_MIN - 1:      # não dá tempo de chegar a pé (1 min de folga)
+                    continue
+                for pb in prev[a + 1:]:
+                    d = pb["stop_id"]
+                    if d not in destinos:
+                        continue
+                    total = max(pb["minutos"], sai) + destinos[d] / METROS_POR_MIN
+                    if melhor is None or total < melhor["_total"]:
+                        melhor = {"_total": total, "_sai": sai, "_chega_ponto": pb["minutos"], "o": o, "d": d,
+                                  "horario": hora_local(epoch(pa["chegada_prevista"]))}
+            if melhor:
+                com_onibus.setdefault((linha, pv["destino"]), []).append(melhor)
+
+    opcoes = []
+    for chave, lista in com_onibus.items():
+        lista.sort(key=lambda m: m["_total"])
+        m = lista[0]
+        opcoes.append({
+            "linha": chave[0], "sentido": chave[1],
+            "embarque": _ponto_no_mapa(m["o"], origens[m["o"]]),
+            "proximo_onibus": {"horario": m["horario"], "em_min": round(m["_sai"])},
+            "depois": lista[1]["horario"] if len(lista) > 1 else None,
+            "viagem_min": round(m["_chega_ponto"] - m["_sai"]),
+            "desembarque": _ponto_no_mapa(m["d"], destinos[m["d"]]),
+            "chega_no_destino": hora_local(em + m["_total"] * 60),
+            "total_min": round(m["_total"]),
+        })
+    opcoes.sort(key=lambda o: o["total_min"])
+    sem_onibus = sorted((o for c, o in no_papel.items() if c not in com_onibus), key=lambda o: o["_custo"])
+    for o in sem_onibus:
+        del o["_custo"]
+    if len(opcoes) < 2:
+        opcoes += sem_onibus[:2 - len(opcoes)]
+        sem_onibus = sem_onibus[2:] if len(sem_onibus) > 1 else []
+    return {
+        "agora": hora_local(em),
+        "opcoes": opcoes[:3],
+        "outras_linhas_sem_onibus_agora": sorted({o["linha"] for o in sem_onibus})[:6],
+        "nota": (f"Pontos a até {raio} m a pé da origem e do destino. total_min = da pessoa sair agora até chegar ao "
+                 "destino: caminhada, espera, viagem e caminhada final. proximo_onibus null: a linha serve, mas não "
+                 "há ônibus dela com GPS vindo agora. embarque/desembarque trazem stop_id para mandar_no_mapa."),
+    }
+
+
 def previsao_do_onibus(id_veiculo: str, ate_stop_id: str = None):
     em = agora()
     resposta = obter_servico().prever_veiculo(em, id_veiculo, quantos=40)
@@ -211,6 +334,28 @@ def buscar_linhas(texto: str):
 # ------------------------------------------------------ definição para o Claude
 
 DEFINICOES = [
+    {
+        "name": "planejar_viagem",
+        "description": (
+            "Como ir de um lugar a outro agora, de ônibus direto. Recebe as coordenadas da origem e do destino e "
+            "faz toda a conta: pontos a até ~600 m a pé dos dois lados, linhas que ligam esses pontos no sentido "
+            "certo, o próximo ônibus de cada uma que dá tempo de pegar andando, tempo de viagem e hora de chegada. "
+            "Devolve até 3 opções já ordenadas pela hora de chegada, com nome e coordenadas dos pontos de embarque "
+            "e desembarque. É a ferramenta para 'como vou de A para B'; não precisa chamar proximos_onibus depois."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origem_lat": {"type": "number", "description": "Latitude de onde a pessoa (ou quem vai viajar) está."},
+                "origem_lon": {"type": "number", "description": "Longitude da origem."},
+                "destino_lat": {"type": "number", "description": "Latitude do destino."},
+                "destino_lon": {"type": "number", "description": "Longitude do destino."},
+                "caminhada_max_m": {"type": "integer", "description": "Até quantos metros a pé de cada lado (200 a 1200, padrão 600). Aumente se a pessoa topar andar mais."},
+            },
+            "required": ["origem_lat", "origem_lon", "destino_lat", "destino_lon"],
+            "additionalProperties": False,
+        },
+    },
     {
         "name": "buscar_pontos",
         "description": (
@@ -302,6 +447,7 @@ DEFINICOES = [
 ]
 
 FUNCOES = {
+    "planejar_viagem": planejar_viagem,
     "buscar_pontos": buscar_pontos,
     "proximos_onibus": proximos_onibus,
     "onibus_da_linha": onibus_da_linha,

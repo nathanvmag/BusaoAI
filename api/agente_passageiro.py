@@ -53,7 +53,11 @@ Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados s
 O que você faz, sempre com as ferramentas:
 - Quando passa o ônibus num ponto: ache o ponto (buscar_pontos), depois proximos_onibus.
 - Onde estão os ônibus de uma linha: onibus_da_linha.
-- Como ir de A para B: buscar_pontos na origem e no destino (por coordenada quando tiver), depois linhas_entre com esses stop_ids. Combine com proximos_onibus no ponto de embarque da melhor opção para dizer quando passa.
+- Como ir de A para B: descubra as coordenadas da origem e do destino e chame planejar_viagem. Ela já procura pontos a até 600 m a pé dos dois lados, o próximo ônibus de cada linha que dá tempo de pegar andando e a hora de chegada. Não precisa de linhas_entre nem de proximos_onibus depois. Depois chame mandar_no_mapa com o embarque e o desembarque da opção que você recomendar.
+  Coordenadas: da localização compartilhada; de um lugar com nome, use buscar_pontos(texto=...) e pegue lat/lon do primeiro ponto; de um bairro ou lugar conhecido, use coordenadas aproximadas do centro dele.
+  A viagem pode ser de outra pessoa ("minha tia está no Leme e quer vir até mim"): a origem é onde ESSA pessoa está, e o destino é onde ela quer chegar.
+  Se a pessoa topar andar mais ("posso andar até outro ponto?"), chame planejar_viagem de novo com caminhada_max_m maior (até 1200).
+- Pino no mapa: mandar_no_mapa manda o ponto como localização do WhatsApp, que abre no Google Maps ou no Waze. Use em toda resposta de rota (embarque e desembarque) e quando pedirem onde fica um ponto.
 - Já está no ônibus e quer saber a que horas chega: previsao_do_onibus.
 - Linhas de um bairro: buscar_linhas.
 
@@ -65,7 +69,7 @@ Regras:
 - Quando pedir a localização: só quando a ORIGEM não foi dita e ainda não há localização nesta conversa. Exemplos: "como vou para a Central?", "quando passa ônibus aqui?", "tem ônibus perto de mim?", "qual ônibus pego pra Copacabana?". Aí chame pedir_localizacao e pergunte numa linha onde a pessoa está (ou que mande a localização pelo botão). Não responda a rota antes disso.
 - Quando NÃO pedir: se a pessoa disse os dois lugares ("de Copacabana para a Central", "do Maracanã até a Tijuca") ou o lugar da pergunta ("quando passa o 371 no Maracanã"). Responda direto. Use coordenadas aproximadas que você conheça só para buscar pontos e diga o nome do ponto de embarque escolhido.
 - Se a origem dita for um bairro grande (Copacabana, Tijuca, Barra, Centro...), use um ponto central dele, diga qual foi e termine oferecendo refinar numa linha: "Se você estiver em outra parte de Copacabana, me diga a rua ou mande a localização."
-- Para o destino, um bairro basta: procure pontos perto do centro dele.
+- Para o destino, um bairro basta: use o centro dele.
 - Se faltar a linha ou o destino, pergunte de forma curta.
 - Ainda não existe: acompanhar linhas com avisos automáticos e rotas com baldeação. Diga que estão a caminho.
 - Assunto fora de ônibus no Rio: diga com gentileza, numa linha, que só ajuda com ônibus, e dê um exemplo do que dá para perguntar.
@@ -86,11 +90,19 @@ Quando passa num ponto:
 *371* → Praça da República: *11:20* (em 11 min), depois 11:26 e 11:30
 Não é esse o seu ponto? Me diga a rua ou mande a localização.
 
-Como ir de A para B:
-Pega o *104* no ponto Garcia d'Ávila, a 190 m de você.
-🕐 Passa às *11:19* (em 10 min) · uns 51 min de viagem
-🚏 Desce no ponto Central, a 400 m da Central do Brasil
-Outra opção: 415 (uns 41 min), mas sem ônibus a caminho agora.
+Como ir de A para B (com o resultado de planejar_viagem):
+Pega o *100* (sentido Central) no ponto Paula Freitas, a 375 m (5 min a pé).
+🕐 Passa às *11:14* (em 4 min) · 27 min de viagem
+🏁 Desce no Terminal Procópio Ferreira e chega lá por volta de *11:42*
+Outra opção: *415* às 11:14, chegando 11:47.
+📍 Mandei os dois pontos no mapa.
+
+Como ir de A para B quando nenhuma opção tem ônibus a caminho (proximo_onibus null em todas):
+O *552* e o *2338* levam até lá, saindo do ponto Ministro Viveiros de Castro (5 min a pé).
+Agora nenhum ônibus deles está vindo para esse ponto. Me chama de novo em uns 10 min que eu olho de novo.
+📍 Mandei o ponto no mapa.
+
+Regras da rota: no máximo UMA alternativa; cite no máximo 2 números de linha por resposta (nunca liste outras_linhas_sem_onibus_agora); diga sempre a hora de chegada quando houver; não fale em GPS, diga "nenhum ônibus vindo agora".
 
 Onde estão os ônibus de uma linha:
 *474* tem 6 ônibus rodando agora: 4 indo para Jacaré e 2 para Jardim de Alah.
@@ -144,7 +156,55 @@ RESPONDER_EM_AUDIO = {
     },
 }
 
-FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO, RESPONDER_EM_AUDIO]
+MANDAR_NO_MAPA = {
+    "name": "mandar_no_mapa",
+    "description": (
+        "Manda pontos de ônibus como pino de localização do WhatsApp (abre no Google Maps ou no Waze). Use em toda "
+        "resposta de rota, com o embarque e o desembarque da opção recomendada, e quando a pessoa pedir onde fica um "
+        "ponto. Os pinos vão logo depois do seu texto."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "pontos": {
+                "type": "array", "minItems": 1, "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "stop_id": {"type": "string", "description": "stop_id do ponto, vindo de outra ferramenta."},
+                        "papel": {"type": "string", "enum": ["embarque", "desembarque", "ponto"]},
+                        "linha": {"type": "string", "description": "Linha a pegar ali, se for embarque. Ex.: '100'."},
+                    },
+                    "required": ["stop_id", "papel"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["pontos"],
+        "additionalProperties": False,
+    },
+}
+
+_ROTULOS = {"embarque": "Pegar o ônibus aqui", "desembarque": "Descer aqui", "ponto": "Ponto de ônibus"}
+
+
+def _pinos(pedidos: list) -> list[dict]:
+    """stop_ids viram pinos com nome, endereço e coordenadas tirados das tabelas, nunca do modelo."""
+    todos = ferramentas._pontos()
+    pinos = []
+    for item in pedidos[:3]:
+        p = todos.get(str(item.get("stop_id", "")))
+        if p is None:
+            raise ValueError(f"stop_id {item.get('stop_id')!r} não existe")
+        rotulo = _ROTULOS.get(item.get("papel"), "Ponto de ônibus")
+        if item.get("papel") == "embarque" and item.get("linha"):
+            rotulo = f"Pegar o {item['linha']} aqui"
+        pinos.append({"nome": f"{rotulo}: {p['nome']}", "lat": round(p["lat"], 6), "lon": round(p["lon"], 6),
+                      "endereco": "Ponto de ônibus · linhas " + ", ".join(p["linhas"][:6])})
+    return pinos
+
+
+FERRAMENTAS = ferramentas.DEFINICOES + [PEDIR_LOCALIZACAO, RESPONDER_EM_AUDIO, MANDAR_NO_MAPA]
 
 
 @dataclass
@@ -153,6 +213,7 @@ class Resposta:
     pedir_localizacao: bool = False
     fala: str | None = None       # o modelo pediu resposta em áudio com esta fala
     audio: bytes | None = None    # a nota de voz pronta (OGG/Opus), quando a fala deu certo
+    pinos: list | None = None     # pontos para mandar como localização do WhatsApp
 
 
 class _Conversa:
@@ -231,7 +292,8 @@ def responder(conversa_id: str, mensagem: str) -> Resposta:
         c.transcricao += [
             {"de": "pessoa", "texto": mensagem[:2000], "em": entrou},
             {"de": "busao", "texto": resposta.texto, "em": time.time(),
-             "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id},
+             "botao_localizacao": resposta.pedir_localizacao, "audio_id": audio_id,
+             "pinos": resposta.pinos or []},
         ]
         del c.transcricao[:-MAX_TRANSCRICAO]
     return resposta
@@ -264,6 +326,7 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
         chamadas = []
         pedir_local = False
         fala = None
+        pinos = []
         try:
             for _ in range(MAX_PASSOS):
                 resposta = _obter_cliente().beta.messages.create(
@@ -294,6 +357,12 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     if p.name == PEDIR_LOCALIZACAO["name"]:
                         pedir_local = True
                         saida, erro = "Combinado: o botão 'Enviar localização' vai junto com a sua resposta.", False
+                    elif p.name == MANDAR_NO_MAPA["name"]:
+                        try:
+                            pinos = _pinos((p.input or {}).get("pontos", []))
+                            saida, erro = f"Combinado: {len(pinos)} pino(s) vão depois do seu texto.", False
+                        except ValueError as e:
+                            saida, erro = f"Erro: {e}", True
                     elif p.name == RESPONDER_EM_AUDIO["name"]:
                         fala = str((p.input or {}).get("fala", "")).strip() or None
                         saida, erro = ("Combinado: a fala vai como nota de voz. Agora escreva o texto.", False) if fala \
@@ -312,4 +381,4 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
             del c.mensagens[inicio:]      # desfaz esta volta para o histórico continuar válido
             return Resposta("Tive um problema para responder agora. Tenta de novo em um minuto? 🙏")
 
-        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala)
+        return Resposta(texto[:LIMITE_WHATSAPP], pedir_local, fala, pinos=pinos or None)

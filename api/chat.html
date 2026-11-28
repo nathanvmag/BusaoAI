@@ -46,6 +46,12 @@
   .botao-loc:disabled { cursor: default; opacity: .75; }
   .local { font-style: italic; color: var(--suave); }
   .bolha audio { display: block; width: 260px; height: 36px; margin: 2px 0 6px; }
+  .pino { display: block; text-decoration: none; color: inherit; min-width: 230px; }
+  .pino .mapa { height: 64px; border-radius: 6px; margin-bottom: 6px; display: grid; place-items: center; font-size: 26px;
+                background: repeating-linear-gradient(45deg, #dfe9d8, #dfe9d8 10px, #e8f0e2 10px, #e8f0e2 20px); }
+  .pino b { display: block; font-size: 14px; }
+  .pino small { color: var(--suave); display: block; }
+  .pino .abrir { color: var(--azul); font-weight: 600; font-size: 13px; margin-top: 4px; display: block; }
   .transcrito { color: var(--suave); font-size: 12px; display: block; margin-bottom: 2px; }
   .digitando { color: var(--suave); font-style: italic; }
   footer { background: #f0f2f5; padding: 8px 14px 12px; }
@@ -159,7 +165,11 @@ function desenharChat() {
     const linhas = m.texto.split("\n").filter((l) => l.trim()).length;
     const meta = m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
     const botao = m.botao_localizacao ? `<button class="botao-loc" ${sim && i === ultimaBusao ? "" : "disabled"}>📍 Enviar localização</button>` : "";
-    return `<div class="linha ${m.de}"><div class="bolha">${corpo}${botao}<span class="meta">${meta}</span></div></div>`;
+    const pinos = (m.pinos || []).map((p) => `<div class="linha busao"><div class="bolha">`
+      + `<a class="pino" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}">`
+      + `<div class="mapa">📍</div><b>${escapar(p.nome)}</b><small>${escapar(p.endereco)}</small><span class="abrir">Abrir no mapa</span></a>`
+      + `<span class="meta">${hora(m.em)}</span></div></div>`).join("");
+    return `<div class="linha ${m.de}"><div class="bolha">${corpo}${botao}<span class="meta">${meta}</span></div></div>${pinos}`;
   }).join("") || '<div class="vazio">Mande uma mensagem ou toque num atalho abaixo.</div>';
   const chat = $("chat"), noFim = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   if (chat.dataset.html !== html) { chat.innerHTML = html; chat.dataset.html = html; if (noFim || pendente) chat.scrollTop = chat.scrollHeight; }
