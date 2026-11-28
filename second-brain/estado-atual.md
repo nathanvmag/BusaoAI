@@ -77,6 +77,10 @@ A página do mapa, o agente do passageiro e o painel do operador usam os mesmos 
 | Operador | Página do mapa | Aviso aceito ou ajustado aparece no mapa e na lista de quem acompanha a linha, em até 15 segundos |
 | Assinaturas | Operador | Cada alerta da fila mostra quantas pessoas acompanham a linha, por canal (`/v1/linhas/{linha}/assinantes`), e um atalho para ver a linha no mapa do passageiro |
 
+| Rota planejada na conversa | Página do mapa | Quando o agente recomenda uma rota (embarque e descida), ela fica guardada. A página abre com o trecho destacado, o caminho a pé até o embarque (com a localização ligada), a tarifa e os dois ônibus que chegam primeiro no ponto, com metros e minutos |
+
+A tarifa é um valor de referência (`TARIFA_ONIBUS`, padrão R$ 4,70), não vem dos dados da SMTR. Confirmar o valor antes do pitch.
+
 O link de demonstração é `/minhas-linhas/demo`. Ele é compartilhado por todos os visitantes e volta para as linhas 371 e 629 quando fica vazio.
 
 A página segue a identidade do painel do operador: paleta da Prefeitura, logo do Busão AÍ e o triângulo no canto. O `URL_PUBLICA` define o endereço que vai nos links; o padrão é o do deploy.

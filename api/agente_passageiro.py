@@ -344,12 +344,28 @@ def _linha_da_chamada(nome: str, entrada: dict):
     elif nome == assinaturas.DEFINICAO["name"] and entrada.get("acao") == "adicionar":
         linhas = entrada.get("linhas") or []
         pedida = linhas[0] if isinstance(linhas, list) and linhas else None
+    elif nome == MANDAR_NO_MAPA["name"]:
+        pedida = next((p.get("linha") for p in entrada.get("pontos") or [] if p.get("papel") == "embarque"), None)
     else:
         return None
     try:
         return assinaturas._normalizar_linha(pedida, assinaturas._linhas_conhecidas()) if pedida else None
     except Exception:                       # sem as tabelas não há link, mas a resposta segue
         return None
+
+
+def _guardar_viagem(conversa_id: str, pontos: list) -> None:
+    """A rota recomendada (embarque com a linha e desembarque) fica guardada para a página do mapa abrir com ela."""
+    try:
+        embarque = next((p for p in pontos if p.get("papel") == "embarque" and p.get("linha")), None)
+        desembarque = next((p for p in pontos if p.get("papel") == "desembarque"), None)
+        linha = _linha_da_chamada(MANDAR_NO_MAPA["name"], {"pontos": pontos})
+        if embarque and desembarque and linha:
+            from . import minhas_linhas
+            minhas_linhas.obter_acompanhadas().guardar_viagem(conversa_id, linha, embarque["stop_id"],
+                                                              desembarque["stop_id"])
+    except Exception:                      # a rota já foi respondida; sem a viagem a página abre só com a linha
+        log.exception("Não deu para guardar a viagem de %s", conversa_id[-6:])
 
 
 def _link_do_mapa(conversa_id: str, linha) -> str:
@@ -669,6 +685,7 @@ def _responder(conversa_id: str, mensagem: str) -> Resposta:
                     elif p.name == MANDAR_NO_MAPA["name"]:
                         try:
                             pinos = _pinos((p.input or {}).get("pontos", []))
+                            _guardar_viagem(conversa_id, (p.input or {}).get("pontos", []))
                             saida, erro = f"Combinado: {len(pinos)} pino(s) vão depois do seu texto.", False
                         except ValueError as e:
                             saida, erro = f"Erro: {e}", True

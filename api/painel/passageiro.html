@@ -66,7 +66,7 @@
   .aviso-operador small { display: block; color: var(--suave); font-size: .72rem; margin-top: .15rem; }
   .painel .aviso-operador { box-shadow: none; margin-bottom: .7rem; }
   /* Linha aberta pelo link do WhatsApp e ainda não acompanhada. */
-  .convite { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 998; display: flex; align-items: center; gap: .6rem;
+  .convite { position: absolute; left: 3.2rem; right: .6rem; top: .6rem; z-index: 998;
              background: var(--cartao); border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px;
              padding: .5rem .65rem; font-size: .82rem; box-shadow: 0 4px 14px rgba(19,51,90,.18); }
   .convite[hidden] { display: none; }
@@ -130,6 +130,24 @@
   .aviso button { background: none; border: 0; color: var(--marca); font-weight: 600; cursor: pointer; padding: 0; }
 
   .cartao { border: 1px solid var(--linha); border-top: 3px solid var(--azul-claro); border-radius: 10px; padding: .75rem .8rem; margin-bottom: .7rem; }
+  /* A viagem planejada na conversa e os dois ônibus mais próximos. */
+  .viagem { margin-top: .55rem; padding: .55rem .65rem; background: var(--marca-fundo); border-radius: 8px; font-size: .86rem; line-height: 1.45; }
+  .viagem .rotulo { font-size: .7rem; font-weight: 800; color: var(--azul-medio); }
+  .viagem .tarifa { margin-top: .3rem; padding-top: .3rem; border-top: 1px solid #c9d9ea; color: var(--suave); font-size: .8rem; }
+  .viagem .tarifa b { color: var(--tinta); font-size: .95rem; }
+  .chegadas .frente { flex: none; width: 22px; height: 22px; align-self: center; }
+  .chegadas li > span:first-of-type { flex: 1; min-width: 0; }
+  .proximo { display: grid; justify-items: center; gap: 1px; }
+  .proximo i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fff;
+               border: 2.5px solid var(--c); box-shadow: 0 2px 6px rgba(19,51,90,.35); }
+  .proximo svg { width: 19px; height: 19px; }
+  .proximo span { background: var(--c); color: #fff; font: 700 10.5px/1.25 system-ui, sans-serif; padding: 0 .35rem; border-radius: 999px;
+                  white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .leaflet-tooltip.rotulo-viagem { background: var(--azul); color: #fff; border: 0; font-weight: 700; font-size: .72rem; padding: .12rem .45rem;
+                                   box-shadow: 0 2px 6px rgba(19,51,90,.35); }
+  .leaflet-tooltip.rotulo-viagem::before { border-top-color: var(--azul); }
+  .convite .linha-convite { display: flex; align-items: center; gap: .6rem; }
+  .convite .linha-convite + .linha-convite { margin-top: .45rem; padding-top: .45rem; border-top: 1px solid var(--linha); }
   .cartao .recebe { font-size: .76rem; color: var(--suave); margin-top: .45rem; }
   .cartao-topo { display: flex; align-items: center; gap: .55rem; }
   .selo { min-width: 2.6rem; padding: .1rem .45rem; border-radius: 6px; color: #fff; font-weight: 700; text-align: center; font-size: .9rem; }
@@ -272,6 +290,8 @@ const estado = {
   linhas: [],          // linhas no mapa: as acompanhadas e, se houver, a linha aberta pelo link
   acompanhadas: [],    // só as que a pessoa acompanha (as que recebem aviso)
   avisos: [],          // avisos aprovados pelo operador para essas linhas
+  viagens: {},         // servico -> {embarque, desembarque}: a viagem planejada na conversa
+  tarifa: null,        // tarifa de referência do ônibus municipal, em reais
   foco: null,          // a linha aberta pelo link do WhatsApp (?linha=371)
   mapas: {},           // servico -> {tracados:[{shape_id,destino,desenho,pontos}]}
   camadas: {},         // servico -> L.layerGroup com traçado e pontos
@@ -348,6 +368,75 @@ function desenharLinha(servico) {
   estado.camadas[servico] = grupo.addTo(mapa);
 }
 
+// ---------------------------------------------------------------- a viagem planejada na conversa
+const camadaViagens = L.layerGroup().addTo(mapa);
+const A_PE_M_POR_MIN = 80;     // o mesmo passo que o agente usa na conta da caminhada
+
+// O pedaço do traçado entre o embarque e a descida, e quantos pontos há entre eles.
+function trechoDaViagem(s) {
+  const v = estado.viagens?.[s];
+  if (!v) return null;
+  for (const t of estado.mapas[s]?.tracados || []) {
+    const i = t.pontos.findIndex((p) => p.stop_id === v.embarque.stop_id);
+    const j = t.pontos.findIndex((p) => p.stop_id === v.desembarque.stop_id);
+    if (i < 0 || j <= i) continue;
+    const perto = (p) => t.desenho.reduce((m, q, k) => { const d = (q[0] - p.lat) ** 2 + (q[1] - p.lon) ** 2; return d < m.d ? { d, k } : m; }, { d: Infinity, k: 0 }).k;
+    const a = perto(t.pontos[i]), b = perto(t.pontos[j]);
+    if (a < b) return { pontos: j - i, desenho: t.desenho.slice(a, b + 1) };
+  }
+  return { pontos: null, desenho: [[v.embarque.lat, v.embarque.lon], [v.desembarque.lat, v.desembarque.lon]] };
+}
+
+function desenharViagens() {
+  camadaViagens.clearLayers();
+  for (const s of estado.linhas) {
+    const v = estado.viagens?.[s], trecho = trechoDaViagem(s);
+    if (!v || !trecho) continue;
+    L.polyline(trecho.desenho, { color: "#42b9eb", weight: 10, opacity: .9, lineCap: "round", interactive: false }).addTo(camadaViagens);
+    L.polyline(trecho.desenho, { color: cor(s), weight: 4, opacity: 1, interactive: false }).addTo(camadaViagens);
+    for (const [p, rotulo] of [[v.embarque, "Embarque"], [v.desembarque, "Descida"]]) {
+      L.circleMarker([p.lat, p.lon], { radius: 8, color: "#13335a", weight: 4, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(`${rotulo} · ${esc(p.nome)}`, { permanent: true, direction: "top", offset: [0, -8], className: "rotulo-viagem" })
+        .addTo(camadaViagens);
+    }
+    // O caminho a pé de onde a pessoa está até o embarque.
+    if (estado.voce) L.polyline([[estado.voce.lat, estado.voce.lon], [v.embarque.lat, v.embarque.lon]],
+      { color: "#1a73e8", weight: 3, dashArray: "3 8", interactive: false }).addTo(camadaViagens);
+  }
+}
+
+const reais = (v) => v == null ? "" : `R$ ${Number(v).toFixed(2).replace(".", ",")}`;
+
+function blocoViagem(s) {
+  const v = estado.viagens?.[s];
+  if (!v) return "";
+  const trecho = trechoDaViagem(s);
+  const aPe = estado.voce ? distanciaM(estado.voce, v.embarque) : null;
+  const ate = aPe != null ? `Ande ${textoDistancia(aPe)} (${Math.max(1, Math.round(aPe / A_PE_M_POR_MIN))} min a pé) até` : "Embarque em";
+  return `<div class="viagem"><div class="rotulo">Sua viagem na ${esc(s)}</div>
+    <div>${ate} <b>${esc(v.embarque.nome)}</b></div>
+    <div>Desça em <b>${esc(v.desembarque.nome)}</b>${trecho?.pontos ? ` · ${trecho.pontos} ponto${trecho.pontos === 1 ? "" : "s"} depois` : ""}</div>
+    ${estado.tarifa != null ? `<div class="tarifa">Total da viagem: <b>${reais(estado.tarifa)}</b> · uma tarifa de ônibus municipal, sem baldeação (valor de referência)</div>` : ""}</div>`;
+}
+
+// Ônibus de frente: para-brisa, letreiro, faróis, rodas e retrovisores.
+function iconeDeFrente(c = "currentColor", classe = "frente") {
+  return `<svg class="${classe}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="4.5" y="2.8" width="15" height="15.7" rx="2.6"/><path d="M4.5 12.6h15M8 5.6h8"/>
+    <circle cx="8" cy="15.6" r="1" fill="${c}"/><circle cx="16" cy="15.6" r="1" fill="${c}"/>
+    <path d="M7.2 18.5v2.3M16.8 18.5v2.3M2.4 8v3.2M21.6 8v3.2"/></svg>`;
+}
+
+// Os dois próximos ônibus a chegar no ponto da pessoa, por linha: id do veículo -> minutos.
+function proximosDaLinha(s) {
+  const vistos = new Map();
+  for (const c of estado.chegadas[s]?.chegadas || []) {
+    if (!vistos.has(c.id_veiculo)) vistos.set(c.id_veiculo, c.minutos);
+    if (vistos.size === 2) break;
+  }
+  return vistos;
+}
+
 const destaques = L.layerGroup().addTo(mapa);
 function desenharReferencias() {
   destaques.clearLayers();
@@ -407,10 +496,18 @@ function redesenharOnibus() {
     const grupo = L.layerGroup();
     const c = cor(s);
     const veiculos = veiculosPorLinha[s] || [];
-    const visiveis = veiculos.filter((v) => limites.contains([v.lat, v.lon]));
+    const proximos = proximosDaLinha(s);
+    const ref = estado.referencia[s];
+    const visiveis = veiculos.filter((v) => limites.contains([v.lat, v.lon]) && !proximos.has(v.id_veiculo));
     const comPlaca = visiveis.length ? visiveis.reduce((a, b) => (aoCentro(a) <= aoCentro(b) ? a : b)) : null;
     for (const v of veiculos) {
-      if (v === comPlaca) {
+      if (proximos.has(v.id_veiculo)) {
+        // Os dois que chegam primeiro no ponto da pessoa: ônibus de frente, com os minutos que faltam.
+        const falta = ref ? ` · ${textoDistancia(distanciaM(v, ref.ponto))} do ponto` : "";
+        L.marker([v.lat, v.lon], { zIndexOffset: 800, icon: L.divIcon({ className: "", iconSize: [56, 46], iconAnchor: [28, 16],
+          html: `<div class="proximo" style="--c:${c}"><i>${iconeDeFrente(c, "")}</i><span>${esc(s)} · ${textoMinutos(proximos.get(v.id_veiculo))}</span></div>` }) })
+          .bindPopup(`${popupOnibus(s, v)}<br>Chega ao seu ponto em <b>${textoMinutos(proximos.get(v.id_veiculo))}</b>${falta}`).addTo(grupo);
+      } else if (v === comPlaca) {
         L.marker([v.lat, v.lon], { icon: plaquinha(s), zIndexOffset: 500 }).bindPopup(popupOnibus(s, v)).addTo(grupo);
       } else {
         L.circleMarker([v.lat, v.lon], { radius: 4, color: "#fff", weight: 1.5, fillColor: c, fillOpacity: 1 })
@@ -418,7 +515,7 @@ function redesenharOnibus() {
       }
     }
     // Sem ônibus à vista: a plaquinha (com contorno, para não parecer um ônibus) vai sobre o traçado.
-    if (!comPlaca) {
+    if (!comPlaca && !veiculos.some((v) => proximos.has(v.id_veiculo) && limites.contains([v.lat, v.lon]))) {
       const p = pontoDoTracadoAVista(s, limites, centro);
       if (p) {
         L.marker([p.lat, p.lon], { icon: plaquinha(s, { contorno: true }), zIndexOffset: 400 })
@@ -434,6 +531,14 @@ function enquadrar() {
   mapa.invalidateSize();
   const limites = L.latLngBounds([]);
   const quais = estado.foco && estado.mapas[estado.foco] ? [estado.foco] : estado.linhas;
+  // Com viagem planejada, o mapa abre no trecho dela (e em você, se a localização estiver ligada).
+  const comViagem = quais.filter((s) => estado.viagens?.[s]);
+  if (comViagem.length) {
+    for (const s of comViagem) trechoDaViagem(s).desenho.forEach((p) => limites.extend(p));
+    if (estado.voce) limites.extend([estado.voce.lat, estado.voce.lon]);
+    if (limites.isValid()) mapa.fitBounds(limites, { padding: [36, 36] });
+    return;
+  }
   for (const s of quais) for (const t of estado.mapas[s]?.tracados || []) t.desenho.forEach((p) => limites.extend(p));
   if (estado.voce && !estado.foco) limites.extend([estado.voce.lat, estado.voce.lon]);
   if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
@@ -520,6 +625,8 @@ async function carregarLinhas() {
   estado.acompanhadas = r.linhas;
   estado.avisos = r.avisos || [];
   estado.pontos = r.pontos || {};
+  estado.viagens = r.viagens || {};
+  estado.tarifa = r.tarifa ?? null;
   if (estado.foco === null) estado.foco = await linhaDoLink();
   estado.linhas = estado.foco && !r.linhas.includes(estado.foco) ? [...r.linhas, estado.foco] : r.linhas;
   atualizarContador();
@@ -540,6 +647,7 @@ async function carregarLinhas() {
   pontosDaConversa();
   recalcularReferencias();
   desenharReferencias();
+  desenharViagens();
   if (!estado.enquadrado && estado.linhas.length) { enquadrar(); estado.enquadrado = true; }
   renderizarCartoes();
   renderizarResultados();
@@ -574,7 +682,10 @@ async function linhaDoLink() {
 
 // O ponto que a pessoa escolheu ao acompanhar a linha no chat vira o ponto de referência aqui.
 function pontosDaConversa() {
-  for (const [s, stopId] of Object.entries(estado.pontos || {})) {
+  // O embarque da viagem planejada vale mais que o ponto da assinatura.
+  const escolhidos = { ...(estado.pontos || {}) };
+  for (const [s, v] of Object.entries(estado.viagens || {})) escolhidos[s] = v.embarque.stop_id;
+  for (const [s, stopId] of Object.entries(escolhidos)) {
     if (estado.referencia[s]?.escolhido) continue;
     const p = pontosDaLinha(s).find((x) => x.stop_id === stopId);
     if (p) estado.referencia[s] = { ponto: p, escolhido: true, distancia_m: estado.voce ? distanciaM(estado.voce, p) : null };
@@ -591,11 +702,15 @@ function renderizarAvisos() {
 
 function renderizarConvite() {
   const s = estado.foco;
+  const linhas = [];
+  if (s && !estado.acompanhadas.includes(s)) linhas.push(`<div class="linha-convite"><span>Acompanhe a linha <b>${esc(s)}</b> para receber os avisos dela.</span>
+    <button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button></div>`);
+  // A viagem sai de onde a pessoa está: sem a localização, a página pede.
+  if (!estado.voce && estado.linhas.some((l) => estado.viagens?.[l])) linhas.push(`<div class="linha-convite"><span>Ligue a localização para ver o caminho a pé até o embarque.</span>
+    <button class="botao" onclick="acompanharLocalizacao()">Usar localização</button></div>`);
   const caixa = $("#convite");
-  if (!s || estado.acompanhadas.includes(s)) { caixa.hidden = true; return; }
-  caixa.hidden = false;
-  caixa.innerHTML = `<span>Você está vendo a linha <b>${esc(s)}</b>. Acompanhe para receber os avisos dela.</span>
-    <button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button>`;
+  caixa.hidden = !linhas.length;
+  caixa.innerHTML = linhas.join("");
 }
 
 async function atualizarChegadas(servicos) {
@@ -607,6 +722,7 @@ async function atualizarChegadas(servicos) {
       estado.em = Date.parse(estado.chegadas[s].em);
     } catch (e) { estado.chegadas[s] = { erro: true }; }
   }));
+  redesenharOnibus();
   renderizarCartoes();
 }
 
@@ -632,8 +748,8 @@ function renderizarCartoes() {
       if (!r) lista = `<div class="vazio">Calculando…</div>`;
       else if (r.erro) lista = `<div class="vazio">Não foi possível calcular agora.</div>`;
       else if (!r.chegadas.length) lista = `<div class="vazio">Nenhum ônibus com GPS recente vindo para este ponto.</div>`;
-      else lista = `<ul class="chegadas">${r.chegadas.map((c) => `
-        <li><span>sentido ${esc(c.destino)}<br><span class="sub">${esc(idadeGps(c.ultimo_gps))} · ${c.pontos_a_frente} ponto${c.pontos_a_frente === 1 ? "" : "s"} antes</span></span>
+      else lista = `<ul class="chegadas">${r.chegadas.slice(0, 2).map((c) => `
+        <li>${iconeDeFrente(cor(s))}<span>sentido ${esc(c.destino)}<br><span class="sub">${esc(distanciaDoOnibus(s, c, ref.ponto))}${c.pontos_a_frente} ponto${c.pontos_a_frente === 1 ? "" : "s"} antes · ${esc(idadeGps(c.ultimo_gps))}</span></span>
             <span class="min">${textoMinutos(c.minutos)} <small>${horaDe(c.chegada_prevista)}</small></span></li>`).join("")}</ul>`;
     }
     return `<div class="cartao">
@@ -647,9 +763,15 @@ function renderizarCartoes() {
             : `<button class="botao" onclick="adicionar('${esc(s)}')">Acompanhar</button>`}
         </div>
       </div>
-      <div class="sentidos-linha">${esc(sentidos.join(" ↔ ") || "Linha " + s)}</div>${ponto}${lista}
+      <div class="sentidos-linha">${esc(sentidos.join(" ↔ ") || "Linha " + s)}</div>${blocoViagem(s)}${ponto}${lista}
       <div class="recebe">${estado.acompanhadas.includes(s) ? "Você recebe os avisos desta linha aqui e na conversa." : "Aberta pelo link. Acompanhe para receber os avisos."}</div></div>`;
   }).join("");
+}
+
+// A que distância do ponto o ônibus está agora, pela posição do GPS dele.
+function distanciaDoOnibus(s, chegada, ponto) {
+  const v = (veiculosPorLinha[s] || []).find((x) => x.id_veiculo === chegada.id_veiculo);
+  return v ? `a ${textoDistancia(distanciaM(v, ponto))} · ` : "";
 }
 
 function horaDe(iso) {
@@ -834,6 +956,8 @@ function aoMudarDeLugar(pos) {
   botaoLocal.estado("ativo");
   const mudaram = recalcularReferencias();
   desenharReferencias();
+  desenharViagens();
+  renderizarConvite();
   if (primeira) enquadrar();
   if (mudaram.length) atualizarChegadas(mudaram); else renderizarCartoes();
   if (estado.detalhe) renderizarDetalhes();

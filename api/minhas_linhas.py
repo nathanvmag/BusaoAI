@@ -148,6 +148,14 @@ create table if not exists paginas (
     usuario text not null unique,     -- wa:<telefone>, web:<sessão> ou pagina:<token>
     criado_real real not null
 );
+create table if not exists viagens (
+    usuario text not null,            -- quem planejou a viagem na conversa
+    servico text not null,            -- a linha recomendada
+    embarque text not null,           -- stop_id onde pegar o ônibus
+    desembarque text not null,        -- stop_id onde descer
+    criado_real real not null,
+    primary key (usuario, servico)
+);
 """
 
 
@@ -201,6 +209,18 @@ class Acompanhadas:
             linha = con.execute("select usuario from paginas where token = ?", [token]).fetchone()
         return linha[0] if linha else f"pagina:{token}"
 
+    def guardar_viagem(self, usuario: str, servico: str, embarque: str, desembarque: str) -> None:
+        """A viagem que o agente recomendou na conversa: a página abre com o trajeto dela pronto."""
+        with self._con() as con:
+            con.execute("insert or replace into viagens values (?, ?, ?, ?, ?)",
+                        [usuario, str(servico), str(embarque), str(desembarque), time.time()])
+
+    def viagens_de(self, usuario: str) -> dict:
+        with self._con() as con:
+            linhas = con.execute("select servico, embarque, desembarque from viagens where usuario = ? "
+                                 "order by criado_real", [usuario]).fetchall()
+        return {s: {"embarque": e, "desembarque": d} for s, e, d in linhas}
+
     def listar(self, token: str) -> list:
         usuario = self.usuario_de(token)
         linhas = [a["servico"] for a in self.assinaturas.listar(usuario)]
@@ -240,6 +260,19 @@ def _relogio_de(usuario: str):
     return em - em % 60, {"da_conversa": True, "andando": c.relogio is not None, "velocidade": c.velocidade}
 
 
+def _viagens(usuario: str) -> dict:
+    """As viagens planejadas na conversa, com nome e coordenadas dos pontos tirados do roteiro."""
+    todos = ferramentas._pontos()
+    saida = {}
+    for servico, v in obter_acompanhadas().viagens_de(usuario).items():
+        embarque, desembarque = todos.get(v["embarque"]), todos.get(v["desembarque"])
+        if embarque and desembarque:
+            saida[servico] = {papel: {"stop_id": p["stop_id"], "nome": p["nome"], "lat": round(p["lat"], 6),
+                                      "lon": round(p["lon"], 6)}
+                              for papel, p in (("embarque", embarque), ("desembarque", desembarque))}
+    return saida
+
+
 def _resposta(token: str, linhas: list) -> dict:
     acompanhadas = obter_acompanhadas()
     usuario = acompanhadas.usuario_de(token)
@@ -247,7 +280,8 @@ def _resposta(token: str, linhas: list) -> dict:
     pontos = {a["servico"]: a["stop_id"] for a in acompanhadas.assinaturas.listar(usuario) if a["stop_id"]}
     avisos = [{"id_evento": a["id_evento"], "servico": a["servico"], "texto": a["texto"]}
               for a in obter_avisos().das_linhas(linhas)]
-    return {"token": token, "linhas": linhas, "pontos": pontos, "avisos": avisos, "em": iso(em),
+    return {"token": token, "linhas": linhas, "pontos": pontos, "avisos": avisos, "viagens": _viagens(usuario),
+            "tarifa": config.TARIFA_ONIBUS, "em": iso(em),
             "hora_local": ferramentas.hora_local(em), "fonte": config.FONTE, "relogio": relogio,
             "canal": usuario.partition(":")[0]}
 
