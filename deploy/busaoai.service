@@ -1,0 +1,20 @@
+[Unit]
+Description=Busão AÍ - Monitor Inteligente da Mobilidade
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Roda com um usuário criado pelo próprio systemd, sem acesso de escrita fora de /var/lib/busaoai.
+DynamicUser=yes
+StateDirectory=busaoai
+WorkingDirectory=/opt/busaoai/app
+EnvironmentFile=/etc/busaoai.env
+EnvironmentFile=-/opt/busaoai/commit.env
+Environment=HOME=/var/lib/busaoai
+Environment=CAMINHO_REGISTRO=/var/lib/busaoai/busao.sqlite
+ExecStart=/opt/busaoai/venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8100 --proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -29,34 +29,36 @@ Está tudo no `main`, com 295 testes passando.
 | 6 | **Pitch, slides e ensaio** | Apresentação vale 10 pontos, com corte seco aos 6 minutos | 2 h, em paralelo |
 | 7 | README final, vídeo e media kit | README é obrigatório; vídeo e media kit, se der tempo | 30 min |
 
-## Quem faz o quê
+## Pronto quando
 
-Quatro pessoas, cada uma com o seu Claude, cada uma num branch. As trilhas não mexem nos mesmos arquivos.
+A divisão por pessoa fica para depois. Cada item da lista acima conta como pronto quando:
 
-| Pessoa | Trilha | Arquivos da trilha |
+| # | Item | Pronto quando |
 | --- | --- | --- |
-| **Nathan** | Deploy e integração: servidor, HTTPS, variáveis, merges no `main`, formulário | `Dockerfile`, `docker-compose*.yml`, `deploy/`, `.github/` |
-| **Daniel** | Agentes: assinaturas, aviso aprovado saindo para quem acompanha, denúncia de "passou direto" | `agente/`, `api/agente_passageiro.py`, `api/ferramentas.py`, `api/whatsapp.py` |
-| **Nathasha** | Tela do passageiro na web, decisões do operador, números para o pitch e README final | `api/painel/passageiro.html`, `entregas/decisoes.csv`, `README.md` |
-| **Vic** | Pitch de 6 minutos, slides, vídeo de 60 s e media kit | `apresentacao/` |
-
-Quem precisar de uma rota nova em `api/app.py` acrescenta no fim do arquivo e avisa no grupo, porque esse arquivo é de todos.
+| 1 | Deploy público com HTTPS | O link abre no celular de alguém de fora, `/v1/saude` mostra `pronto_para_prever: true` e o painel `/operador` carrega |
+| 2 | Decisões do operador | `GET /v1/decisoes.csv` traz as 10 linhas e o arquivo está em `entregas/decisoes.csv` |
+| 3 | Tela do passageiro na web | Alguém que nunca viu o projeto pergunta "quando chega o 371?" e recebe a previsão sem ler instrução. Funciona no celular e mostra o horário simulado |
+| 4 | Acompanhar uma linha | Pedir, conferir a lista e remover funcionam na web e no WhatsApp |
+| 5 | Aviso aprovado chega a quem acompanha | Aprovar no painel faz o aviso aparecer na tela do passageiro em poucos segundos |
+| 6 | Denúncia de "passou direto" | Uma denúncia feita na conversa aparece na fila do operador com as passagens encontradas. Nunca vira aviso ao público |
+| 7 | README final | Tem o link do deploy e o exemplo de teste passo a passo |
+| 8 | Pitch | Três ensaios cronometrados abaixo de 6 minutos |
 
 ## Marcos
 
-| Hora | O que tem de estar pronto | Quem |
-| --- | --- | --- |
-| **14h30** | Deploy no ar com o que há no `main`. **Primeira entrega no formulário** | Nathan |
-| 14h30 | Os 10 alertas da fila decididos; `decisoes.csv` em `entregas/` | Nathasha |
-| 15h00 | Roteiro do pitch escrito, com os números | Vic |
-| **15h15** | Tela do passageiro no ar: o jurado pergunta e recebe previsão | Nathasha |
-| 15h30 | Acompanhar e deixar de acompanhar uma linha funcionando | Daniel |
-| **16h15** | Ciclo completo no deploy: evento → investigador → operador aprova → aviso chega | Daniel e Nathan |
-| 16h15 | Slides prontos | Vic |
-| 16h40 | **Último merge.** Denúncia entra só se já estiver testada | Todos |
-| 16h40 a 17h | Testar o fluxo do README num celular de fora do time. README e formulário | Nathan e Nathasha |
-| **17h00** | **Código parado. Entrega final no formulário** | Nathan |
-| 17h a 18h30 | Três ensaios cronometrados do pitch | Todos |
+| Hora | O que tem de estar pronto |
+| --- | --- |
+| **14h30** | Deploy no ar com o que há no `main`. **Primeira entrega no formulário** |
+| 14h30 | Os 10 alertas da fila decididos; `decisoes.csv` em `entregas/` |
+| 15h00 | Roteiro do pitch escrito, com os números |
+| **15h15** | Tela do passageiro no ar: o jurado pergunta e recebe previsão |
+| 15h30 | Acompanhar e deixar de acompanhar uma linha funcionando |
+| **16h15** | Ciclo completo no deploy: evento → investigador → operador aprova → aviso chega |
+| 16h15 | Slides prontos |
+| 16h40 | **Último merge.** Denúncia entra só se já estiver testada |
+| 16h40 a 17h | Testar o fluxo do README num celular de fora do time. README e formulário |
+| **17h00** | **Código parado. Entrega final no formulário** |
+| 17h a 18h30 | Três ensaios cronometrados do pitch |
 
 ## Como trabalhar em paralelo sem quebrar
 

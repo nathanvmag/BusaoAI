@@ -1,0 +1,36 @@
+name: Deploy
+
+# Todo push na branch production roda os testes e, se passarem, publica no servidor.
+on:
+  push:
+    branches: [production]
+
+concurrency: deploy-production
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  deploy:
+    needs: testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publica no servidor
+        env:
+          CHAVE: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          SERVIDOR: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$CHAVE" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          # A chave só consegue rodar o script de atualização no servidor.
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes "root@$SERVIDOR" deploy
