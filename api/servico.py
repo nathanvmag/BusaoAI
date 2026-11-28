@@ -202,12 +202,8 @@ class Servico:
     def eventos(self, em: float, servico: str, janela_s: float = 3600.0, tipo: str = None, confianca_min: float = 0.0):
         encontrados = [e for e in self.detectar_eventos(em, servico, janela_s)
                        if (tipo is None or e.tipo == tipo) and e.confianca >= confianca_min]
-        return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico, "eventos": [
-            {"id_evento": e.id_evento, "detectado_em": iso(e.detectado_em), "tipo": e.tipo, "servico": e.servico,
-             "id_veiculo": e.id_veiculo or None, "stop_id": e.stop_id or None, "shape_id": e.shape_id or None,
-             "descricao": e.descricao, "evidencia": e.evidencia, "confianca": e.confianca,
-             "modelo_detector": e.modelo_detector}
-            for e in encontrados]}
+        return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico,
+                "eventos": [evento_como_dicionario(e) for e in encontrados]}
 
     def janelas(self):
         return [{"dia": dia, "primeiro_registro": iso(inicio), "ultimo_registro": iso(fim),
@@ -223,3 +219,26 @@ def obter_servico() -> Servico:
         raise SemDados("tabelas ausentes: " + ", ".join(faltando))
     t = config.TABELAS
     return Servico(t["tracado_pontos"], t["tracado_vertices"], t["tempos_trecho"], t["posicoes"])
+
+
+@lru_cache(maxsize=1)
+def obter_registro():
+    """O registro de triagens e decisões, aberto uma vez."""
+    from agente.registro import Registro
+    return Registro(config.CAMINHO_REGISTRO)
+
+
+@lru_cache(maxsize=1)
+def obter_cliente_do_modelo():
+    """Cliente da API do Claude, ou None se a chave não foi configurada."""
+    if not config.tem_chave_do_modelo():
+        return None
+    import anthropic
+    return anthropic.Anthropic(timeout=120.0)
+
+
+def evento_como_dicionario(evento) -> dict:
+    return {"id_evento": evento.id_evento, "detectado_em": iso(evento.detectado_em), "tipo": evento.tipo,
+            "servico": evento.servico, "id_veiculo": evento.id_veiculo or None, "stop_id": evento.stop_id or None,
+            "shape_id": evento.shape_id or None, "descricao": evento.descricao, "evidencia": evento.evidencia,
+            "confianca": evento.confianca, "modelo_detector": evento.modelo_detector}

@@ -8,7 +8,10 @@ import io
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+import hmac
+
+import anthropic
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -16,7 +19,13 @@ from nucleo.pedidos import COLUNAS_ENTREGA
 from nucleo.tempo import epoch, iso
 
 from . import config
-from .servico import NaoEncontrado, SemDados, Servico, obter_servico
+from agente.ferramentas import Ferramentas
+from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
+from agente.registro import DECISOES, JaDecidido
+from agente.triagem import TriagemFalhou, triar
+
+from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
+                      obter_registro, obter_servico)
 
 LOTE_MAX_BYTES = 8 * 1024 * 1024
 
@@ -80,6 +89,8 @@ def saude():
         "tabelas": tabelas,
         "pronto_para_prever": pronto,
         "janelas_de_dados": obter_servico().janelas() if pronto else [],
+        "agente": {"modelo": config.MODELO_TRIAGEM, "chave_configurada": config.tem_chave_do_modelo(),
+                   "triagens_por_hora": config.TRIAGENS_POR_HORA, "decisao_exige_token": bool(config.OPERADOR_TOKEN)},
     }
 
 
@@ -181,6 +192,101 @@ def eventos(servico_linha: str = Query(..., alias="servico"),
     if tipo is not None and tipo not in TIPOS_DE_EVENTO:
         raise HTTPException(422, f"`tipo` inválido: {tipo!r}. Use um de: {', '.join(TIPOS_DE_EVENTO)}")
     return servico.eventos(em, servico_linha, janela_min * 60.0, tipo, confianca_min)
+
+
+class PedidoDeTriagem(BaseModel):
+    servico: str = Field(..., description="Linha do evento", examples=["371"])
+    id_evento: str = Field(..., description="Identificador devolvido por /v1/eventos", examples=["ev-0123456789"])
+    em: Optional[str] = Field(None, description="Instante da triagem, ISO 8601 em UTC. Sem ele, vale o relógio simulado.")
+    refazer: bool = Field(False, description="Roda o agente de novo, se o evento ainda não foi decidido")
+
+
+@app.post("/v1/triagens", summary="Roda o agente de triagem num evento", tags=["triagem"])
+def triar_evento(pedido: PedidoDeTriagem, servico: Servico = Depends(obter_servico),
+                 registro=Depends(obter_registro), cliente=Depends(obter_cliente_do_modelo)):
+    """O agente investiga o evento com as ferramentas, confere a conclusão e recomenda avisar ou não.
+
+    A recomendação fica na fila do operador. Nenhum aviso sai sem a decisão de uma pessoa.
+    """
+    em = instante(pedido.em)
+    evento = next((e for e in servico.detectar_eventos(em, pedido.servico) if e.id_evento == pedido.id_evento), None)
+    if evento is None:
+        raise HTTPException(404, f"evento {pedido.id_evento!r} não existe na linha {pedido.servico!r} em {iso(em)}")
+    existente = registro.triagem(pedido.id_evento)
+    if existente is not None and (not pedido.refazer or existente["decisao"] is not None):
+        return {**existente, "reaproveitada": True}
+    if cliente is None:
+        raise HTTPException(503, "agente indisponível: a chave ANTHROPIC_API_KEY não está configurada no serviço")
+    if registro.triagens_na_ultima_hora() >= config.TRIAGENS_POR_HORA:
+        raise HTTPException(429, f"teto de {config.TRIAGENS_POR_HORA} triagens por hora atingido")
+    dados = evento_como_dicionario(evento)
+    ferramentas = Ferramentas(servico, pedido.servico, em, registro)
+    try:
+        triagem = triar(dados, iso(em), ferramentas, cliente, config.MODELO_TRIAGEM, config.TRIAGEM_FALLBACK)
+    except TriagemFalhou as erro:
+        raise HTTPException(502, f"o agente não chegou a uma recomendação: {erro}")
+    except anthropic.AuthenticationError:
+        raise HTTPException(503, "agente indisponível: a chave da API do modelo foi recusada")
+    except anthropic.RateLimitError:
+        raise HTTPException(429, "a API do modelo está limitando as chamadas; tente de novo em instantes")
+    except anthropic.APIStatusError as erro:
+        raise HTTPException(502, f"a API do modelo respondeu com erro {erro.status_code}")
+    except anthropic.APIConnectionError:
+        raise HTTPException(502, "não foi possível falar com a API do modelo")
+    registro.gravar_triagem(dados, em, triagem)
+    return {**registro.triagem(pedido.id_evento), "reaproveitada": False}
+
+
+@app.get("/v1/triagens", summary="Fila do operador: triagens feitas pelo agente", tags=["triagem"])
+def listar_triagens(pendentes: bool = Query(False, description="Só as que ainda esperam decisão"),
+                    servico_linha: Optional[str] = Query(None, alias="servico"), registro=Depends(obter_registro)):
+    return {"triagens": registro.triagens(pendentes=pendentes, servico=servico_linha)}
+
+
+@app.get("/v1/triagens/{id_evento}", summary="Uma triagem, com o rastro das consultas do agente", tags=["triagem"])
+def ver_triagem(id_evento: str, registro=Depends(obter_registro)):
+    triagem = registro.triagem(id_evento)
+    if triagem is None:
+        raise HTTPException(404, f"o evento {id_evento!r} ainda não foi triado")
+    return triagem
+
+
+class Decisao(BaseModel):
+    decisao: str = Field(..., description="aceitou, rejeitou ou ajustou", examples=["aceitou"])
+    operador: str = Field(..., min_length=1, description="Quem decidiu", examples=["Ana (time)"])
+    texto_final: Optional[str] = Field(None, description="Obrigatório ao ajustar; opcional ao rejeitar")
+
+
+@app.post("/v1/triagens/{id_evento}/decisao", summary="O operador aceita, rejeita ou ajusta a recomendação", tags=["triagem"])
+def decidir(id_evento: str, corpo: Decisao, registro=Depends(obter_registro),
+            x_operador_token: Optional[str] = Header(None)):
+    if config.OPERADOR_TOKEN and not hmac.compare_digest(x_operador_token or "", config.OPERADOR_TOKEN):
+        raise HTTPException(401, "informe o cabeçalho X-Operador-Token")
+    if corpo.decisao not in DECISOES:
+        raise HTTPException(422, f"`decisao` inválida: {corpo.decisao!r}. Use uma de: {', '.join(DECISOES)}")
+    try:
+        return registro.decidir(id_evento, corpo.decisao, corpo.operador, corpo.texto_final)
+    except KeyError:
+        raise HTTPException(404, f"o evento {id_evento!r} ainda não foi triado")
+    except JaDecidido as erro:
+        raise HTTPException(409, str(erro))
+    except ValueError as erro:
+        raise HTTPException(422, str(erro))
+
+
+@app.get("/v1/decisoes/resumo", summary="Concordância entre o agente e o operador", tags=["triagem"])
+def resumo_das_decisoes(registro=Depends(obter_registro)):
+    return registro.resumo()
+
+
+@app.get("/v1/decisoes.csv", summary="Decisões no formato de entrega do desafio", tags=["triagem"],
+         response_class=PlainTextResponse)
+def decisoes_csv(registro=Depends(obter_registro)):
+    saida = io.StringIO()
+    escritor = csv.writer(saida, lineterminator="\r\n")
+    escritor.writerow(COLUNAS_DECISOES)
+    escritor.writerows(registro.linhas_csv())
+    return PlainTextResponse(saida.getvalue(), media_type="text/csv; charset=utf-8")
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)

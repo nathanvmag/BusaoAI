@@ -149,4 +149,19 @@ Esse número aparece no README e no pitch, ao lado da nota de previsão.
 
 ## Estado
 
-Desenho pronto. Nada implementado ainda.
+Implementado e testado com um modelo simulado: 63 testes cobrem as ferramentas, o laço, o registro e as rotas. Ainda não rodou com o modelo de verdade, porque depende da chave da API no serviço. O `decisoes.csv` sai de `GET /v1/decisoes.csv` depois que uma pessoa decidir os alertas.
+
+Onde está cada parte:
+
+| Arquivo | Papel |
+| --- | --- |
+| `agente/ferramentas.py` | As sete consultas, presas à linha e ao instante do evento |
+| `agente/triagem.py` | O laço do agente, o texto de instrução e a validação da resposta |
+| `agente/registro.py` | Triagens e decisões em SQLite, a fila do operador e a concordância |
+| `api/app.py` | Rotas `/v1/triagens`, `/v1/triagens/{id}/decisao`, `/v1/decisoes/resumo` e `/v1/decisoes.csv` |
+
+Diferenças em relação ao desenho acima:
+
+- São sete ferramentas: entrou `consultar_intervalos`, que resume a linha por sentido.
+- O estado fica em SQLite, não em Postgres: um arquivo, sem servidor para subir. No deploy ele mora num volume.
+- Se o modelo recusar um pedido por política, a API refaz a chamada num modelo substituto. Desliga com `TRIAGEM_FALLBACK=0`.

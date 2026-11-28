@@ -23,7 +23,7 @@ Tudo aqui foi escrito no dia do evento. São documentos de decisão, não códig
 | Trilha Prefeitura do Rio | Problema de dados com nota objetiva; três do time são de dados |
 | Um serviço Python só, em Docker | Scripts da organização são Python; modelo e API no mesmo processo; uma stack e um deploy |
 | Parquet com DuckDB para os dados do modelo | Só leitura, consulta SQL sobre arquivo, pouca memória |
-| Postgres só para o estado | Eventos, triagens, decisões e assinaturas precisam sobreviver a um reinício |
+| SQLite para o estado, por enquanto | Triagens e decisões precisam sobreviver a um reinício; um arquivo num volume resolve hoje. Postgres fica para quando houver assinaturas de usuário |
 | Sem PHP ou Node hoje | Uma segunda stack não rende ponto e dobra o deploy |
 | Uma função `prever` para a API e para o CSV | A API e a entrega nunca divergem |
 | Detector por regras, triagem com modelo de linguagem | Atende ao pedido de "modelo diferente" da Prefeitura |

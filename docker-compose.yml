@@ -5,4 +5,15 @@ services:
       - "8000:8000"
     environment:
       FONTE: ${FONTE:-replay}
-      RELOGIO_INICIAL: ${RELOGIO_INICIAL:-}
+      RELOGIO_INICIAL: ${RELOGIO_INICIAL:-2026-01-03T14:10:00Z}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MODELO_TRIAGEM: ${MODELO_TRIAGEM:-claude-sonnet-5-5}
+      TRIAGENS_POR_HORA: ${TRIAGENS_POR_HORA:-60}
+      OPERADOR_TOKEN: ${OPERADOR_TOKEN:-}
+      CAMINHO_REGISTRO: /estado/busao.sqlite
+    volumes:
+      - estado:/estado
+    restart: unless-stopped
+
+volumes:
+  estado:

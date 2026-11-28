@@ -56,6 +56,34 @@ def _commit():
     return None
 
 
+def _inteiro(nome: str, padrao: int) -> int:
+    valor = os.environ.get(nome, "").strip()
+    if not valor:
+        return padrao
+    try:
+        numero = int(valor)
+    except ValueError as erro:
+        raise ValueError(f"{nome}={valor!r} inválido. Use um número inteiro.") from erro
+    if numero < 0:
+        raise ValueError(f"{nome}={valor!r} inválido. Não pode ser negativo.")
+    return numero
+
+
 FONTE = _fonte()
 RELOGIO_INICIAL = _relogio_inicial()
 COMMIT = _commit()
+
+# ---------- agente de triagem ----------
+MODELO_TRIAGEM = os.environ.get("MODELO_TRIAGEM", "").strip() or "claude-sonnet-5-5"
+# Teto de triagens por hora: o deploy fica público, e cada triagem gasta créditos da API.
+TRIAGENS_POR_HORA = _inteiro("TRIAGENS_POR_HORA", 60)
+# Se definido, a decisão do operador exige este valor no cabeçalho X-Operador-Token.
+OPERADOR_TOKEN = os.environ.get("OPERADOR_TOKEN", "").strip() or None
+# Arquivo SQLite com as triagens e as decisões. No deploy, aponte para um volume.
+CAMINHO_REGISTRO = Path(os.environ.get("CAMINHO_REGISTRO", "").strip() or RAIZ / "data" / "estado" / "busao.sqlite")
+# Substituto automático quando o modelo recusa um pedido por política.
+TRIAGEM_FALLBACK = os.environ.get("TRIAGEM_FALLBACK", "1").strip() not in ("0", "nao", "não", "false")
+
+
+def tem_chave_do_modelo() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())

@@ -23,7 +23,7 @@ A nota real dos dois casos de entrega não é conhecida: o gabarito fica com os 
 | 13 | Intervalos, comboios e buracos | Contra os guias dos exemplos | Linhas 629, 557 e 867 batem nos pontos de medição conferidos |
 | 14 | Formato do `eventos.csv` | Colunas, identificadores únicos, confiança e horários | 861 eventos, sem problema |
 
-São 203 testes automáticos. Os que usam dados da organização são pulados quando `data/bruto` não está na máquina.
+São 266 testes automáticos. Os que usam dados da organização são pulados quando `data/bruto` não está na máquina.
 
 ## Nota por linha, nos cinco exemplos
 
@@ -98,6 +98,18 @@ O ritmo recente de um ônibus inclui paradas e semáforos, e não prevê o que v
 - **Horizonte longo.** Acima de 10 minutos a nota cai para 56%.
 - **Histórico curto.** Três sábados, das 10h às 11h30. Fora dessa janela o modelo não foi medido.
 - **Início de traçado.** Ônibus no ponto inicial acertam 52%: não há como saber quando saem do terminal.
+
+## Validação com dados ao vivo: tentada, sem resultado
+
+`scripts/validar_aovivo.py` baixa os últimos minutos da API de frota da SMTR, prevê com o que existia 20 minutos atrás e mede contra o que os ônibus fizeram depois. Em 28/11/2026, por volta das 13h, a API respondeu com erro 500 em 24 de 26 minutos, e não houve janela suficiente para medir. **Não existe nota ao vivo.**
+
+O que os dois minutos baixados mostraram:
+
+- 91,8% dos registros passam pela limpeza.
+- Só 43,9% dos registros limpos trazem um traçado que existe no GTFS. Nos arquivos da organização são 78%.
+- O BRT aparece ao vivo (2.234 registros) e não está no histórico.
+
+Para o serviço atender ao vivo, falta ligar ao roteiro os veículos sem traçado válido, pela linha e pela posição.
 
 ## Ideias ainda não testadas
 

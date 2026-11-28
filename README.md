@@ -36,9 +36,16 @@ Entregas de previsão:
 
 As passagens calculadas reproduzem 99,2% das chegadas observadas da organização, e os intervalos batem com os guias dos exemplos. "Viagem que não saiu" não é detectada.
 
+**Agente de triagem (Nível 3).** Para cada evento, um agente investiga com sete ferramentas (intervalos, passagens, frota, previsão, trajeto, roteiro e decisões anteriores do operador), confere a própria conclusão e recomenda avisar ou não o passageiro. Um operador humano aceita, rejeita ou ajusta, e só então a decisão é gravada. Cada consulta do agente fica no rastro da triagem.
+
+O detector é feito de regras e a triagem usa um modelo de linguagem (`claude-sonnet-5-5`): são avaliadores diferentes, como a Prefeitura pede.
+
+Está implementado e testado com um modelo simulado. Ainda não rodou com o modelo de verdade.
+
 ## O que ainda falta
 
-- Agente de triagem com operador humano (Nível 3) e `decisoes.csv`.
+- Rodar o agente com o modelo de verdade e gerar o `decisoes.csv` com decisões de uma pessoa do time.
+- Tela para o passageiro e para o operador.
 - Deploy público.
 
 ## Como a previsão é feita
@@ -61,12 +68,13 @@ Um serviço Python só, em Docker.
 | `api/` | Rotas HTTP (FastAPI) |
 | `scripts/` | Geração das entregas e validação |
 | `data/modelo/`, `data/replay/` | Tabelas Parquet que o serviço lê |
-| `tests/` | 203 testes automáticos |
+| `agente/` | Agente de triagem: ferramentas, laço e registro das decisões |
+| `tests/` | 266 testes automáticos |
 | `second-brain/` | Planejamento e decisões |
 
 A API e os CSVs usam a mesma função de previsão. Um teste passa todos os 42.706 pedidos oficiais pela API e compara com os arquivos entregues, linha a linha.
 
-Onde entram os agentes e a decisão humana: ainda não implementado. O desenho está em [second-brain/agente.md](second-brain/agente.md).
+Onde entram os agentes e a decisão humana: o agente de triagem avalia cada evento do detector e deixa uma recomendação na fila; nenhum aviso é gravado como publicado sem a decisão de um operador. O detalhe está em [second-brain/agente.md](second-brain/agente.md).
 
 Como a IA foi usada para construir: o código, os testes e a documentação foram escritos no dia do evento com o Claude Code, com o time decidindo o escopo e revisando.
 
@@ -101,6 +109,10 @@ Outras rotas:
 | `GET /v1/eventos?servico=371&em=` | Eventos candidatos de uma linha |
 | `GET /v1/linhas/{servico}/intervalos?em=` | Intervalos, comboios e buracos por sentido |
 | `GET /v1/pontos/{stop_id}/passagens?servico=&em=` | Quem passou num ponto e com que intervalo |
+| `POST /v1/triagens` | Roda o agente de triagem num evento |
+| `GET /v1/triagens?pendentes=true` | Fila do operador |
+| `POST /v1/triagens/{id}/decisao` | O operador aceita, rejeita ou ajusta |
+| `GET /v1/decisoes.csv` | Decisões no formato de entrega |
 | `GET /v1/saude` | Estado do serviço e janelas de dados |
 
 Sem Docker, com Python 3.11:
@@ -116,7 +128,7 @@ RELOGIO_INICIAL=2026-01-03T14:10:00Z .venv/bin/uvicorn api.app:app --reload
 
 - **Dados:** GPS, GTFS, chegadas observadas e pedidos fornecidos pela organização, com origem na SMTR, Prefeitura do Rio de Janeiro. Não estão no repositório, exceto as tabelas derivadas em `data/`.
 - **Medição:** a nota segue o `avaliar_previsao.py` da organização, usado para conferência.
-- **Bibliotecas:** FastAPI, Uvicorn, DuckDB e NumPy. Para testes, pytest e httpx.
+- **Bibliotecas:** FastAPI, Uvicorn, DuckDB, NumPy e o SDK da Anthropic. Para testes, pytest e httpx.
 
 Todo o código deste repositório foi escrito no dia 28/11/2026, depois das 10h.
 
