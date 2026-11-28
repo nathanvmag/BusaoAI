@@ -3,3 +3,5 @@ uvicorn[standard]==0.55.0
 duckdb==2.0.1
 numpy==2.4.6
 anthropic==1.17.0
+# O Windows não traz a base de fusos horários (America/Sao_Paulo); no Linux e no Docker ela vem do sistema.
+tzdata==2026.6; sys_platform == "win32"

@@ -24,7 +24,7 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import config, whatsapp
+from . import config, minhas_linhas, whatsapp
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
 
@@ -40,6 +40,7 @@ app = FastAPI(
     ),
 )
 app.include_router(whatsapp.router)
+app.include_router(minhas_linhas.router)
 
 
 @app.exception_handler(NaoEncontrado)
