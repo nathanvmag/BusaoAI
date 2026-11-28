@@ -318,6 +318,12 @@ def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
         saida["atualizacoes"] = (f"O replay deste sábado não tem GPS da linha {', '.join(fora_do_dia)}, então não há "
                                  f"previsão automática. Ele só tem as linhas {', '.join(do_dia)}. Diga isso e "
                                  f"sugira uma dessas linhas ou trocar o dia no topo da tela.")
+    elif com_ponto and conversa_id.startswith("wa:"):
+        # No WhatsApp a previsão não vira uma mensagem a cada 2 minutos: ela fica atualizando no mapa da pessoa.
+        if iniciar_relogio(conversa_id):
+            saida["atualizacoes"] = ("O relógio simulado desta conversa começou a andar. A previsão de chegada no ponto "
+                                     "fica atualizando sozinha no mapa ao vivo, pelo link que vai no fim da sua "
+                                     "resposta. Diga isso numa linha, sem escrever o link.")
     elif com_ponto:
         if iniciar_relogio(conversa_id):
             saida["atualizacoes"] = (f"Começaram: a cada 2 minutos do relógio simulado a pessoa recebe aqui a "
@@ -438,6 +444,36 @@ def _dia(dia: str) -> dict:
     raise ValueError(f"o replay não tem o dia {dia!r}")
 
 
+def dia_do_whatsapp():
+    """O sábado do replay das conversas do WhatsApp: `WHATSAPP_DIA_REPLAY` ou o primeiro com a rede inteira.
+
+    Devolve None fora do replay ou sem dados; aí a conversa segue no relógio do serviço, como antes.
+    """
+    from . import config
+    if config.FONTE != "replay":
+        return None
+    try:
+        dias = dias_do_replay()
+    except Exception:
+        log.warning("Sem os dias do replay: a conversa do WhatsApp usa o relógio do serviço")
+        return None
+    pedido = os.environ.get("WHATSAPP_DIA_REPLAY", "").strip()
+    for d in dias:
+        if d["dia"] == pedido:
+            return pedido
+    inteiros = [d["dia"] for d in dias if d["linhas"] is None]
+    return (inteiros or [d["dia"] for d in dias] or [None])[0]
+
+
+def _retomar_relogio(conversa_id: str) -> None:
+    """Quem já acompanhava uma linha num ponto (o servidor reiniciou) volta com o relógio andando."""
+    try:
+        if any(a["stop_id"] for a in assinaturas.obter_assinaturas().listar(conversa_id)):
+            iniciar_relogio(conversa_id)
+    except Exception:
+        log.exception("Não deu para retomar o relógio de %s", conversa_id[-6:])
+
+
 def instante(c: _Conversa, agora_real: float = None):
     """O "agora" da conversa: parado no início do dia até o relógio começar, depois andando na velocidade escolhida."""
     r = c.relogio
@@ -487,6 +523,11 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     porque as respostas anteriores falavam de outro horário.
     """
     c = _conversa(conversa_id)
+    retomar = False
+    if dia is None and c.dia is None and conversa_id.startswith("wa:"):
+        # No WhatsApp não há tela para escolher o dia: cada número ganha o seu relógio na primeira mensagem.
+        dia = dia_do_whatsapp()
+        retomar = dia is not None
     if dia is not None:
         d = _dia(dia)
         with c.trava:
@@ -494,6 +535,8 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
                 if c.dia is not None:
                     c.mensagens = []
                 c.dia, c.em, c.fim, c.relogio = dia, d["em"], d["fim"], None
+    if retomar:
+        _retomar_relogio(conversa_id)
     entrou = time.time()
     # Consulta no início do minuto simulado: o GPS chega organizado por minuto, e assim o agente e as
     # atualizações automáticas veem os mesmos ônibus no mesmo minuto.

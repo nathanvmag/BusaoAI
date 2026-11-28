@@ -8,8 +8,9 @@ a previsão de chegada da linha no ponto.
 o modelo de linguagem. O texto sai direto da previsão. Alertas de problema na linha
 continuam passando pelo operador (ver avisos.py).
 
-Só vale para o simulador, onde a pessoa escolhe o sábado e a velocidade. No WhatsApp,
-uma mensagem a cada poucos segundos seria spam.
+As mensagens automáticas só valem para o simulador, onde a pessoa escolhe o sábado e a velocidade.
+No WhatsApp, o relógio da conversa anda do mesmo jeito, mas a previsão não vira mensagem
+(uma a cada 2 minutos seria spam): ela fica atualizando na página do mapa da pessoa.
 """
 import logging
 import threading
@@ -69,8 +70,11 @@ def passo(agora_real: float = None) -> int:
         if r is None or c.trava.locked():      # o agente ainda está respondendo: a atualização vem depois da resposta
             continue
         agora_sim = agente_passageiro.instante(c, agora_real)
+        no_whatsapp = cid.startswith("wa:")
         if agora_sim >= c.fim:
             agente_passageiro.parar_relogio(cid, agora_real)
+            if no_whatsapp:
+                continue
             agente_passageiro.anotar_atualizacao(
                 cid, f"🏁 {ferramentas.hora_local(c.fim)} · Acabou o GPS deste sábado no replay. "
                      "Para continuar, abra uma conversa nova e escolha um dia.")
@@ -78,6 +82,8 @@ def passo(agora_real: float = None) -> int:
         if r["ultima_atualizacao"] is not None and agora_sim - r["ultima_atualizacao"] < INTERVALO_SIM_S:
             continue
         r["ultima_atualizacao"] = agora_sim
+        if no_whatsapp:
+            continue                           # no WhatsApp a previsão aparece no mapa, não em mensagem
         do_dia = agente_passageiro.linhas_do_dia(c.dia)
         for a in assinaturas.obter_assinaturas().listar(cid):
             if not a["stop_id"] or (do_dia is not None and a["servico"] not in do_dia):

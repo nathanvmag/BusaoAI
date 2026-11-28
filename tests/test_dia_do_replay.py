@@ -63,14 +63,15 @@ def test_conversa_usa_o_dia_escolhido(falso):
 def test_cada_conversa_tem_o_seu_dia_e_o_relogio_volta_ao_normal(falso):
     agente.responder("web:a", "oi", dia="2026-01-10")
     agente.responder("web:b", "oi", dia="2026-01-03")
-    agente.responder("wa:5521", "oi")                       # WhatsApp: relógio do serviço
+    agente.responder("wa:5521", "oi")                       # WhatsApp: ganha o seu relógio, no primeiro sábado inteiro
+    agente.responder("web:c", "oi")                         # chat sem dia escolhido: relógio do serviço
     padrao = config.RELOGIO_INICIAL.timestamp() if config.RELOGIO_INICIAL else None
-    assert falso.vistos[:2] == [INICIO_10, INICIO_03]
+    assert falso.vistos[:3] == [INICIO_10, INICIO_03, INICIO_03]
     if padrao is not None:
-        assert falso.vistos[2] == padrao
+        assert falso.vistos[3] == padrao
     assert ferramentas.INSTANTE_DA_CONVERSA.get() is None
     assert {c["id"]: c["dia"] for c in agente.conversas()} == {"web:a": "2026-01-10", "web:b": "2026-01-03",
-                                                              "wa:5521": None}
+                                                              "wa:5521": "2026-01-03", "web:c": None}
 
 
 def test_trocar_de_dia_recomeca_a_conversa(falso):

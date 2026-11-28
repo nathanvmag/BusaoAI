@@ -73,6 +73,7 @@ A página do mapa, o agente do passageiro e o painel do operador usam os mesmos 
 | Conversa (WhatsApp ou `/chat`) | Página do mapa | Quando a pessoa pergunta de uma linha ou passa a acompanhá-la, a resposta termina com o link `/minhas-linhas/<token>?linha=371`. Quem monta o link é o código (`_link_do_mapa`), não o modelo. O token é aleatório e não contém o telefone |
 | Página do mapa | Conversa | Acompanhar ou remover uma linha na página grava nas mesmas assinaturas (`api/assinaturas.py`). O agente já responde com a lista nova |
 | Conversa | Relógio da página | A página consulta ônibus e previsões no relógio simulado da conversa (`em`), inclusive quando ele anda em 2x, 5x ou 10x. Sem conversa, vale o relógio do serviço |
+| WhatsApp | Relógio próprio | Cada número ganha o seu relógio simulado na primeira mensagem (sábado 03/01, a partir das 10:05, ou `WHATSAPP_DIA_REPLAY`). Ele anda em 1x quando a pessoa acompanha uma linha num ponto. A previsão não vira mensagem a cada 2 minutos: fica atualizando no mapa da pessoa |
 | Operador | Página do mapa | Aviso aceito ou ajustado aparece no mapa e na lista de quem acompanha a linha, em até 15 segundos |
 | Assinaturas | Operador | Cada alerta da fila mostra quantas pessoas acompanham a linha, por canal (`/v1/linhas/{linha}/assinantes`), e um atalho para ver a linha no mapa do passageiro |
 
