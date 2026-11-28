@@ -65,7 +65,7 @@
 <aside>
   <header>
     <h1>🚌 Busão AÍ · conversas</h1>
-    <p>Só nesta máquina. As conversas ficam na memória do servidor e somem quando ele reinicia.</p>
+    <p><span id="replay">Demonstração em replay dos dados de GPS da SMTR.</span> As conversas ficam na memória do servidor e somem quando ele reinicia.</p>
   </header>
   <button id="nova">+ Nova conversa no simulador</button>
   <div id="lista"></div>
@@ -185,6 +185,12 @@ $("lugares").insertAdjacentHTML("beforeend", Object.keys(LUGARES).map((n) => `<b
 $("lugares").querySelectorAll("button").forEach((b) => b.onclick = () => {
   const [lat, lon] = LUGARES[b.textContent]; enviar(`[localização ${lat},${lon}]`);
 });
+// O replay tem de mostrar o horário simulado: as respostas falam nesse horário, não no do relógio.
+fetch("/v1/saude").then((r) => r.json()).then((s) => {
+  if (!s.relogio_simulado_utc) return;
+  const rio = new Date(new Date(s.relogio_simulado_utc).getTime() - 3 * 3600e3).toISOString();
+  $("replay").textContent = `Demonstração em replay: o horário simulado é ${rio.slice(8, 10)}/${rio.slice(5, 7)}/${rio.slice(0, 4)}, ${rio.slice(11, 16)} (Rio).`;
+}).catch(() => {});
 // Quem chega pela primeira vez já cai num simulador pronto para digitar.
 if (!atual) { atual = "web:" + Math.random().toString(36).slice(2, 10); localStorage.setItem("busao-conversa", atual); }
 carregar(); setInterval(() => { if (!pendente) carregar(); }, 3000);
