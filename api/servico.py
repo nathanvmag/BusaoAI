@@ -3,19 +3,21 @@
 Toda previsão passa por Previsor.prever_grupo, a mesma função que gerou os CSVs
 de entrega. As rotas só montam a pergunta e formatam a resposta.
 """
+import time
 from collections import Counter
 from functools import lru_cache
 
 from nucleo import eventos as _eventos
 from nucleo.passagens import passagens as _passagens
 from nucleo.pedidos import responder
-from nucleo.posicoes import Posicoes
+from nucleo.posicoes import Posicoes, PosicoesAoVivo
 from nucleo.previsao import Previsor
 from nucleo.roteiro import Roteiro
 from nucleo.tempo import epoch, iso
 from nucleo.trajeto import localizar, pontos_ate, proximos_pontos
 
 from . import config
+from . import fonte as chave_da_fonte
 
 RECENTE_S = 300.0
 
@@ -32,7 +34,23 @@ class Servico:
     def __init__(self, caminho_pontos, caminho_vertices, caminho_trechos, caminho_posicoes):
         self.roteiro = Roteiro(caminho_pontos, caminho_vertices, caminho_trechos)
         self.previsor = Previsor(self.roteiro)
-        self.posicoes = Posicoes(caminho_posicoes)
+        self.replay = Posicoes(caminho_posicoes)
+        self.aovivo = PosicoesAoVivo()
+
+    def gps(self, em: float):
+        """O GPS que responde pelo instante `em`.
+
+        Com a chave no ao vivo, os instantes recentes (até 2 h atrás) vêm do GTFS-Realtime, mesmo que ele
+        esteja vazio porque o feed caiu. Instantes mais antigos continuam no replay: é assim que a API do
+        desafio, chamada com instantes do histórico, responde igual com a chave em qualquer posição.
+        """
+        if chave_da_fonte.ao_vivo() and em >= time.time() - self.aovivo.guardar_s:
+            return self.aovivo
+        return self.replay
+
+    @property
+    def posicoes(self):
+        return self.gps(time.time())
 
     # ---------- roteiro ----------
 
@@ -74,7 +92,7 @@ class Servico:
 
     def prever(self, em: float, veiculo: str, stop_ids):
         """A pergunta do desafio: quando o veículo chega a cada ponto da lista, que vem em ordem de trajeto."""
-        registros = self.posicoes.disponiveis(veiculo, em)
+        registros = self.gps(em).disponiveis(veiculo, em)
         previsoes = self.previsor.prever_grupo(em, registros, list(stop_ids))
         return {
             "feita_em": iso(em), "id_veiculo": veiculo,
@@ -84,7 +102,7 @@ class Servico:
 
     def prever_veiculo(self, em: float, veiculo: str, quantos: int = 15):
         """Os próximos pontos do veículo, descobertos pela posição dele no traçado."""
-        registros = self.posicoes.disponiveis(veiculo, em)
+        registros = self.gps(em).disponiveis(veiculo, em)
         if not registros:
             raise NaoEncontrado(f"veículo {veiculo!r} sem GPS nos 15 minutos antes de {iso(em)}")
         recentes = [r for r in registros if em - r.t <= RECENTE_S]
@@ -107,8 +125,8 @@ class Servico:
                   if servico is None or self.roteiro.tracados[s].servico == servico]
         if not shapes:
             raise NaoEncontrado(f"ponto {stop_id!r} não existe" + (f" na linha {servico!r}" if servico else ""))
-        ultimos = self.posicoes.ultimos(em, shape_ids=shapes, recente_s=RECENTE_S)
-        fonte = self.posicoes.em_memoria(ultimos, em - 900.0, em)
+        ultimos = self.gps(em).ultimos(em, shape_ids=shapes, recente_s=RECENTE_S)
+        fonte = self.gps(em).em_memoria(ultimos, em - 900.0, em)
         chegadas = []
         for veiculo in ultimos:
             registros = fonte.disponiveis(veiculo, em)
@@ -134,7 +152,7 @@ class Servico:
         if servico not in self.roteiro.por_servico:
             raise NaoEncontrado(f"linha {servico!r} não existe")
         saida = []
-        for veiculo, r in self.posicoes.ultimos(em, servico=servico, recente_s=RECENTE_S).items():
+        for veiculo, r in self.gps(em).ultimos(em, servico=servico, recente_s=RECENTE_S).items():
             local = localizar(self.roteiro, [r])
             item = {"id_veiculo": veiculo, "lat": r.lat, "lon": r.lon, "ultimo_gps": iso(r.t),
                     "shape_id": r.shape_id or None, "destino": None, "percorrido_m": None, "proximo_ponto": None}
@@ -150,7 +168,7 @@ class Servico:
         """Responde uma lista de pedidos no formato de entrega. É o que gera o CSV."""
         instantes = {p["feita_em"] for p in pedidos}
         tempos = [epoch(i) for i in instantes]
-        fonte = self.posicoes.em_memoria({p["id_veiculo"] for p in pedidos}, min(tempos) - 900.0, max(tempos))
+        fonte = self.gps(min(tempos)).em_memoria({p["id_veiculo"] for p in pedidos}, min(tempos) - 900.0, max(tempos))
         linhas, _ = responder(pedidos, fonte, self.previsor)
         return linhas
 
@@ -166,7 +184,7 @@ class Servico:
         shapes = [s for s in self.roteiro.por_servico[servico] if stop_id in self.roteiro.tracados[s].indices]
         if not shapes:
             raise NaoEncontrado(f"ponto {stop_id!r} não existe na linha {servico!r}")
-        todas = _passagens(self.roteiro, self.posicoes.da_linha(servico, em, janela_s))
+        todas = _passagens(self.roteiro, self.gps(em).da_linha(servico, em, janela_s))
         saida = []
         for shape_id in shapes:
             tracado = self.roteiro.tracados[shape_id]
@@ -186,7 +204,7 @@ class Servico:
     def intervalos(self, em: float, servico: str, janela_s: float = 3600.0):
         """Por sentido da linha: ponto de medição, mediana do intervalo, comboios e buracos."""
         self._linha(servico)
-        resumo = _eventos.resumo_de_intervalos(self.roteiro, servico, self.posicoes.da_linha(servico, em, janela_s))
+        resumo = _eventos.resumo_de_intervalos(self.roteiro, servico, self.gps(em).da_linha(servico, em, janela_s))
         return {"em": iso(em), "janela_min": round(janela_s / 60), "servico": servico, "sentidos": [
             {"shape_id": r["shape_id"], "destino": r["destino"], "stop_id": r["stop_id"], "stop_name": r["stop_name"],
              "passagens": r["passagens"],
@@ -198,7 +216,7 @@ class Servico:
     def detectar_eventos(self, em: float, servico: str, janela_s: float = 3600.0):
         """Eventos candidatos de uma linha, como objetos Evento."""
         self._linha(servico)
-        return _eventos.detectar(self.roteiro, servico, self.posicoes.da_linha(servico, em, janela_s), em)
+        return _eventos.detectar(self.roteiro, servico, self.gps(em).da_linha(servico, em, janela_s), em)
 
     def eventos(self, em: float, servico: str, janela_s: float = 3600.0, tipo: str = None, confianca_min: float = 0.0,
                 recentes_s: float = None):
@@ -211,7 +229,7 @@ class Servico:
 
     def metricas(self, em: float):
         """Retrato da frota no instante `em`: quantos veículos, em quantas linhas, e quantos dá para localizar."""
-        frota = self.posicoes.frota_ativa(em)
+        frota = self.gps(em).frota_ativa(em)
         com_tracado = sum(1 for r in frota.values() if r.shape_id in self.roteiro.tracados)
         # Só linhas que existem no roteiro: a frota traz códigos como "GARAG", que não são linha.
         linhas = Counter(r.servico for r in frota.values() if r.servico in self.roteiro.por_servico)
@@ -226,9 +244,10 @@ class Servico:
         }
 
     def janelas(self):
+        """Os dias do replay. Não mudam com a chave: são os sábados que o simulador oferece."""
         return [{"dia": dia, "primeiro_registro": iso(inicio), "ultimo_registro": iso(fim),
                  "registros": n, "veiculos": veiculos}
-                for dia, inicio, fim, n, veiculos in self.posicoes.janelas()]
+                for dia, inicio, fim, n, veiculos in self.replay.janelas()]
 
 
 @lru_cache(maxsize=1)

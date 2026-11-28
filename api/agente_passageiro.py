@@ -28,7 +28,7 @@ import anthropic
 
 from nucleo.tempo import epoch, iso
 
-from . import assinaturas, ferramentas, voz
+from . import assinaturas, ferramentas, fonte, voz
 from .servico import NaoEncontrado, SemDados, obter_servico
 
 log = logging.getLogger("uvicorn.error")
@@ -47,17 +47,26 @@ def disponivel() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip() or os.environ.get("ANTHROPIC_AUTH_TOKEN", "").strip())
 
 
+def _sobre_os_dados() -> str:
+    if fonte.ao_vivo():
+        return ("Os dados são o GPS ao vivo dos ônibus, da SMTR, Prefeitura do Rio de Janeiro, com cerca de um minuto "
+                "de atraso. A previsão de chegada é nossa. Se um ônibus não aparece, pode ser que o GPS dele não "
+                "esteja chegando agora.")
+    return ("Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora "
+            "(demonstração do hackathon). Fale \"agora\" normalmente; só explique a reprodução se perguntarem.")
+
+
 def _sistema() -> str:
     em = ferramentas.agora()
     data = datetime.fromtimestamp(em, ferramentas.RIO).strftime("%d/%m/%Y")
     linhas = _LINHAS_DO_DIA.get()
-    so_estas = "" if not linhas else (
+    so_estas = "" if not linhas or fonte.ao_vivo() else (
         f"\nNeste sábado do replay só há GPS das linhas {', '.join(linhas)}. Se a pessoa perguntar por outra linha, "
         f"diga numa linha que este dia da demonstração não tem dados dela e sugira uma dessas linhas ou trocar o "
         f"dia no topo da tela.\n")
     return f"""Você é o Busão AÍ, assistente de ônibus do Rio de Janeiro que conversa pelo WhatsApp. Seu nome é sempre escrito assim: Busão AÍ.
 
-Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. Os dados são de GPS da SMTR, Prefeitura do Rio de Janeiro, reproduzidos como se fosse agora (demonstração do hackathon). Fale "agora" normalmente; só explique a reprodução se perguntarem.
+Agora são {ferramentas.hora_local(em)} de {data} no horário do Rio. {_sobre_os_dados()}
 {so_estas}
 O que você faz, sempre com as ferramentas:
 - Quando passa o ônibus num ponto: ache o ponto (buscar_pontos), depois proximos_onibus.
@@ -304,7 +313,7 @@ def _executar_assinaturas(conversa_id: str, entrada: dict):
 def _relogio_conforme_assinaturas(conversa_id: str, saida: dict) -> None:
     """No simulador, acompanhar uma linha num ponto põe o relógio para andar; não acompanhar nada o congela."""
     c = _conversa(conversa_id)
-    if not c.dia:
+    if not c.dia or fonte.ao_vivo():
         return
     do_dia = linhas_do_dia(c.dia)
     com_ponto = [a for a in saida["acompanhando"] if a.get("stop_id")]
@@ -463,8 +472,7 @@ def dia_do_whatsapp():
 
     Devolve None fora do replay ou sem dados; aí a conversa segue no relógio do serviço, como antes.
     """
-    from . import config
-    if config.FONTE != "replay":
+    if fonte.ao_vivo():
         return None
     try:
         dias = dias_do_replay()
@@ -489,7 +497,12 @@ def _retomar_relogio(conversa_id: str) -> None:
 
 
 def instante(c: _Conversa, agora_real: float = None):
-    """O "agora" da conversa: parado no início do dia até o relógio começar, depois andando na velocidade escolhida."""
+    """O "agora" da conversa: parado no início do dia até o relógio começar, depois andando na velocidade escolhida.
+
+    Ao vivo, None: a conversa usa o relógio de verdade. O dia escolhido fica guardado para quando voltar ao replay.
+    """
+    if fonte.ao_vivo():
+        return None
     r = c.relogio
     if r is not None:
         agora_real = time.time() if agora_real is None else agora_real
@@ -500,6 +513,8 @@ def instante(c: _Conversa, agora_real: float = None):
 def iniciar_relogio(conversa_id: str, agora_real: float = None) -> bool:
     """Põe o relógio da conversa para andar. Só no simulador, com um dia escolhido. Devolve se começou agora."""
     c = _conversa(conversa_id)
+    if fonte.ao_vivo():
+        return False
     with _trava_global:
         if c.dia is None or c.relogio is not None:
             return False
@@ -538,7 +553,9 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     """
     c = _conversa(conversa_id)
     retomar = False
-    if dia is None and c.dia is None and conversa_id.startswith("wa:"):
+    if fonte.ao_vivo():
+        dia = None          # ao vivo não há sábado para escolher: vale o relógio de verdade
+    elif dia is None and c.dia is None and conversa_id.startswith("wa:"):
         # No WhatsApp não há tela para escolher o dia: cada número ganha o seu relógio na primeira mensagem.
         dia = dia_do_whatsapp()
         retomar = dia is not None
@@ -557,7 +574,7 @@ def responder(conversa_id: str, mensagem: str, dia: str = None) -> Resposta:
     # atualizações automáticas veem os mesmos ônibus no mesmo minuto.
     em = instante(c)
     marca = ferramentas.INSTANTE_DA_CONVERSA.set(None if em is None else _minuto(em))
-    marca_linhas = _LINHAS_DO_DIA.set(linhas_do_dia(c.dia))
+    marca_linhas = _LINHAS_DO_DIA.set(None if fonte.ao_vivo() else linhas_do_dia(c.dia))
     try:
         resposta = _responder(conversa_id, mensagem)
     finally:
@@ -622,8 +639,8 @@ def _com_avisos(c: _Conversa, mensagem: str) -> str:
 
 
 def _resumo_relogio(c: _Conversa):
-    """O relógio como a tela mostra. None quando a conversa usa o relógio do serviço."""
-    if not c.dia:
+    """O relógio como a tela mostra. None quando a conversa usa o relógio do serviço (e sempre ao vivo)."""
+    if not c.dia or fonte.ao_vivo():
         return None
     agora = instante(c)
     return {"agora": agora, "hora": ferramentas.hora_local(agora), "velocidade": c.velocidade,
@@ -633,8 +650,11 @@ def _resumo_relogio(c: _Conversa):
 def relogio_mais_recente():
     """O relógio da conversa com relógio próprio usada por último (simulador ou WhatsApp), para o painel seguir.
 
-    Só o relógio: nada de mensagens, telefone ou id da conversa. None se nenhuma conversa escolheu um sábado.
+    Só o relógio: nada de mensagens, telefone ou id da conversa. None se nenhuma conversa escolheu um sábado,
+    e sempre ao vivo, quando não há relógio simulado para seguir.
     """
+    if fonte.ao_vivo():
+        return None
     with _trava_global:
         candidatas = [(max([c.ultima] + [m["em"] for m in c.transcricao[-1:]]), cid, c)
                       for cid, c in _conversas.items() if c.dia]

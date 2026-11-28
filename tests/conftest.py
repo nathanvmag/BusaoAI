@@ -4,10 +4,14 @@ O traçado "reta" vai para o leste, com um ponto a cada 1.000 m (P0 a P5).
 O traçado "volta" é o sentido contrário da mesma linha.
 O traçado "laco" passa duas vezes pelo ponto L1.
 """
+import os
 from pathlib import Path
 
 import duckdb
 import pytest
+
+# Os testes não consultam o GTFS-Realtime da Prefeitura: o coletor ao vivo fica desligado.
+os.environ.setdefault("COLETOR_AOVIVO", "0")
 
 from nucleo.gps import Registro
 from nucleo.roteiro import LAT0, LON0, M_POR_GRAU_LAT, M_POR_GRAU_LON, Roteiro
@@ -98,3 +102,12 @@ def _pagina_do_mapa_em_memoria(monkeypatch):
     from api.assinaturas import Assinaturas
     acompanhadas = minhas_linhas.Acompanhadas(":memory:", Assinaturas(":memory:"))
     monkeypatch.setattr(minhas_linhas, "obter_acompanhadas", lambda: acompanhadas)
+
+
+@pytest.fixture(autouse=True)
+def _comeca_no_replay():
+    """Todo teste começa com a chave no replay, sem tocar no arquivo do serviço."""
+    from api import fonte
+    fonte.definir("replay", persistir=False)
+    yield
+    fonte.definir("replay", persistir=False)

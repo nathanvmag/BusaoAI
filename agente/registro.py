@@ -32,7 +32,8 @@ create table if not exists triagens (
     precisa_de_atencao integer not null,
     rastro text not null,             -- consultas feitas pelo agente, em JSON
     uso text not null,
-    avaliado_real real not null       -- relógio de parede (epoch, s)
+    avaliado_real real not null,      -- relógio de parede (epoch, s)
+    fonte text not null default 'replay'  -- replay ou aovivo: de onde veio o GPS do evento
 );
 create table if not exists decisoes (
     id_evento text primary key references triagens(id_evento),
@@ -56,6 +57,10 @@ class Registro:
         self._memoria = sqlite3.connect(":memory:", check_same_thread=False) if self.caminho == ":memory:" else None
         with self._con() as con:
             con.executescript(_ESQUEMA)
+            # Arquivos de antes da chave ao vivo: toda triagem deles é do replay.
+            colunas = {c[1] for c in con.execute("pragma table_info(triagens)")}
+            if "fonte" not in colunas:
+                con.execute("alter table triagens add column fonte text not null default 'replay'")
 
     @contextmanager
     def _con(self):
@@ -70,17 +75,19 @@ class Registro:
 
     # ---------- triagens ----------
 
-    def gravar_triagem(self, evento: dict, em: float, triagem, agora: float = None):
+    def gravar_triagem(self, evento: dict, em: float, triagem, agora: float = None, fonte: str = "replay"):
         with self._con() as con:
             if con.execute("select 1 from decisoes where id_evento = ?", [evento["id_evento"]]).fetchone():
                 raise JaDecidido(f"o evento {evento['id_evento']} já foi decidido; a triagem não pode ser refeita")
             con.execute("delete from triagens where id_evento = ?", [evento["id_evento"]])
             con.execute(
-                "insert into triagens values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "insert into triagens (id_evento, servico, tipo, em, evento, modelo_triagem, confianca_triagem, "
+                "recomendacao, texto_sugerido, justificativa, precisa_de_atencao, rastro, uso, avaliado_real, fonte) "
+                "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [evento["id_evento"], evento["servico"], evento["tipo"], em, json.dumps(evento, ensure_ascii=False),
                  triagem.modelo_triagem, triagem.confianca_triagem, triagem.recomendacao, triagem.texto_sugerido,
                  triagem.justificativa, int(triagem.precisa_de_atencao), json.dumps(triagem.rastro, ensure_ascii=False),
-                 json.dumps(triagem.uso), time.time() if agora is None else agora])
+                 json.dumps(triagem.uso), time.time() if agora is None else agora, fonte])
 
     def _montar(self, linha):
         d = dict(linha)
@@ -178,8 +185,12 @@ class Registro:
                 "como_e_calculada": "aceitou e ajustou contam como concordância com a recomendação; rejeitou conta como discordância"}
 
     def linhas_csv(self):
-        """Decisões no formato de referencias/modelo-decisoes.csv, em ordem de avaliação."""
-        decididas = sorted((t for t in self.triagens(limite=100000) if t["decisao"] is not None),
+        """Decisões no formato de referencias/modelo-decisoes.csv, em ordem de avaliação.
+
+        Só as do replay: o arquivo é entrega do desafio, sobre os sábados do histórico.
+        """
+        decididas = sorted((t for t in self.triagens(limite=100000)
+                            if t["decisao"] is not None and t.get("fonte", "replay") == "replay"),
                            key=lambda t: (t["avaliado_em"], t["id_evento"]))
         return [[t["id_evento"], t["avaliado_em"], t["modelo_triagem"], f"{t['confianca_triagem']:.2f}", t["recomendacao"],
                  t["texto_sugerido"], t["justificativa"], t["decisao"]["decisao_humana"], t["decisao"]["operador"],
