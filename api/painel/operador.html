@@ -189,6 +189,11 @@
         </select></div>
       <button id="inicio" title="Volta ao começo dos dados do dia">⟲ Início</button>
     </div>
+    <div class="reproduzir" title="Usa o dia e o horário da conversa usada por último (simulador ou WhatsApp)">
+      <label style="display:flex; gap:.35rem; align-items:center; color:#fff; cursor:pointer; padding-bottom:.45rem">
+        <input type="checkbox" id="seguir"> Seguir a conversa</label>
+      <span class="agora" id="seguir-info"></span>
+    </div>
     <div class="agora" id="agora"></div>
   </div>
 </header>
@@ -634,6 +639,33 @@ $("inicio").onclick = async () => {
 };
 $("hora").addEventListener("change", () => { if (estado.tocando) pausar(); });
 $("dia").addEventListener("change", () => { if (estado.tocando) pausar(); });
+
+// Seguir a conversa: o painel usa o relógio da conversa usada por último (o do simulador ou do WhatsApp),
+// para o operador ver os mesmos ônibus e eventos que o passageiro. Desligado, o painel usa o próprio relógio.
+async function seguirConversa() {
+  if (!estado.seguindo) return;
+  try {
+    const { relogio: r } = await api("/v1/relogio/conversa");
+    if (!r) $("seguir-info").textContent = "nenhuma conversa escolheu um sábado ainda";
+    else {
+      $("seguir-info").textContent = `${r.canal} · ${r.acabou ? "fim do replay" : r.andando ? `▶ ${r.velocidade}x` : "⏸ parado"}`;
+      // Durante uma triagem o horário fica parado, como na reprodução: o evento precisa continuar existindo.
+      const mudou = $("dia").value !== r.dia || $("hora").value !== r.hora;
+      if (mudou && !estado.triando.size) {
+        $("dia").value = r.dia; $("hora").value = r.hora; lerRelogio();
+        await Promise.all([carregarIndicadores(), estado.linha ? carregarLinha({ silencioso: true }) : null]);
+      }
+    }
+  } catch (erro) { avisar(erro.message); }
+  if (estado.seguindo) estado.timerSeguir = setTimeout(seguirConversa, 2000);
+}
+$("seguir").addEventListener("change", () => {
+  estado.seguindo = $("seguir").checked;
+  for (const id of ["dia", "hora", "aplicar", "play", "velocidade", "inicio"]) $(id).disabled = estado.seguindo;
+  clearTimeout(estado.timerSeguir);
+  if (estado.seguindo) { if (estado.tocando) pausar(); seguirConversa(); }
+  else $("seguir-info").textContent = "";
+});
 
 async function iniciarDados() {
   try { await Promise.all([carregarIndicadores(), carregarFila()]); } catch (erro) { avisar(erro.message); }

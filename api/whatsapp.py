@@ -353,6 +353,13 @@ def dias_do_replay():
     return {"dias": agente_passageiro.dias_do_replay()}
 
 
+@router.get("/v1/relogio/conversa", tags=["agente"],
+            summary="Relógio da conversa usada por último, para o painel do operador seguir")
+def relogio_da_conversa():
+    """Só o relógio (dia, hora, velocidade e canal): nada da conversa em si, por isso pode ser público."""
+    return {"relogio": agente_passageiro.relogio_mais_recente()}
+
+
 PAGINA_CHAT = Path(__file__).with_name("chat.html")
 _LOCAIS = {"127.0.0.1", "::1", "localhost", "testclient"}
 

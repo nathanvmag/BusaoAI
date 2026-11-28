@@ -50,7 +50,8 @@
   .escolha-dia button small { display: block; color: var(--suave); font-size: 12px; margin-top: 2px; }
   #trocar { border: 0; background: none; color: var(--azul); cursor: pointer; font-size: 12px; padding: 0 0 0 6px; }
   #relogio { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--suave); }
-  #relogio b { font-size: 15px; color: var(--texto); font-variant-numeric: tabular-nums; }
+  #relogio span { white-space: nowrap; }
+  #relogio b { display: inline; font-size: 15px; color: var(--texto); font-variant-numeric: tabular-nums; }
   #relogio button { border: 1px solid #d1d7db; background: #fff; border-radius: 12px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
   #relogio button.ativa { background: var(--verde); border-color: var(--verde); color: #fff; }
   .bolha.atualizacao { background: #eef6ff; border-left: 3px solid #3b82c4; }
@@ -185,6 +186,8 @@ function whatsapp(t) {
     .replace(/(^|[\s(])~([^~\n]+)~(?=[\s.,!?:;)]|$)/g, "$1<s>$2</s>");
 }
 function hora(s) { return new Date(s * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
+// Horário de uma mensagem: o simulado da conversa quando há um sábado escolhido; senão, o real.
+function horaMsg(m) { return m.hora_sim || hora(m.em); }
 function simulador(id) { return id && id.startsWith("web:"); }
 
 async function carregar() {
@@ -204,7 +207,7 @@ function desenharLista() {
     const ult = c.mensagens[c.mensagens.length - 1];
     const etq = c.canal === "wa" ? '<span class="etq">WhatsApp</span>' : '<span class="etq sim">simulador</span>';
     return `<div class="item ${c.id === atual ? "ativo" : ""}" data-id="${escapar(c.id)}">
-      <b><span style="color:inherit;font-weight:600;font-size:14px">${escapar(c.rotulo.replace(/^(WhatsApp|Simulador) /, ""))}${etq}</span><span>${ult ? hora(ult.em) : ""}</span></b>
+      <b><span style="color:inherit;font-weight:600;font-size:14px">${escapar(c.rotulo.replace(/^(WhatsApp|Simulador) /, ""))}${etq}</span><span>${ult ? horaMsg(ult) : ""}</span></b>
       <small>${ult ? escapar(ult.texto.split("\n")[0].replace(/[*_~]/g, "")) : "sem mensagens ainda"}</small></div>`;
   }).join("") || '<p style="padding:16px;color:var(--suave)">Nenhuma conversa ainda. Mande algo pro número de teste ou use o simulador.</p>';
   document.querySelectorAll(".item").forEach((el) => el.onclick = () => escolher(el.dataset.id));
@@ -229,7 +232,7 @@ function desenharChat() {
   $("subtitulo").textContent = (c ? `${c.mensagens.length} mensagens` : "conversa nova") + quando;
   if (falta) { desenharEscolhaDia(); return; }
   const msgs = c ? [...c.mensagens] : [];
-  if (pendente && pendente.id === atual) msgs.push({ de: "pessoa", texto: pendente.texto, em: pendente.em }, { de: "digitando" });
+  if (pendente && pendente.id === atual) msgs.push({ de: "pessoa", texto: pendente.texto, em: pendente.em, hora_sim: pendente.hora_sim }, { de: "digitando" });
   const ultimaBusao = msgs.map((m) => m.de).lastIndexOf("busao");
   const html = msgs.map((m, i) => {
     if (m.de === "digitando") return '<div class="linha"><div class="bolha digitando">digitando…</div></div>';
@@ -239,14 +242,14 @@ function desenharChat() {
       : ouvido ? `<span class="transcrito">🎤 áudio, transcrito:</span>${whatsapp(m.texto.slice(8))}`
       : (m.audio_id ? `<audio controls preload="none" src="/v1/agente/audios/${m.audio_id}"></audio>` : "") + whatsapp(m.texto);
     const linhas = m.texto.split("\n").filter((l) => l.trim()).length;
-    const meta = m.aviso ? `aviso aprovado pelo operador · ${hora(m.em)}`
-               : m.atualizacao ? `atualização automática · ${hora(m.em)}`
-               : m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${hora(m.em)}` : hora(m.em);
+    const meta = m.aviso ? `aviso aprovado pelo operador · ${horaMsg(m)}`
+               : m.atualizacao ? `atualização automática · ${horaMsg(m)}`
+               : m.de === "busao" ? `<span class="${linhas > 5 ? "longo" : ""}">${linhas} linha${linhas > 1 ? "s" : ""} · ${m.texto.length} car.</span> · ${horaMsg(m)}` : horaMsg(m);
     const botao = m.botao_localizacao ? `<button class="botao-loc" ${sim && i === ultimaBusao ? "" : "disabled"}>📍 Enviar localização</button>` : "";
     const pinos = (m.pinos || []).map((p) => `<div class="linha busao"><div class="bolha">`
       + `<a class="pino" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}">`
       + `<div class="mapa">📍</div><b>${escapar(p.nome)}</b><small>${escapar(p.endereco)}</small><span class="abrir">Abrir no mapa</span></a>`
-      + `<span class="meta">${hora(m.em)}</span></div></div>`).join("");
+      + `<span class="meta">${horaMsg(m)}</span></div></div>`).join("");
     return `<div class="linha ${m.de}"><div class="bolha${m.aviso ? " aviso" : m.atualizacao ? " atualizacao" : ""}">${corpo}${botao}<span class="meta">${meta}</span></div></div>${pinos}`;
   }).join("") || '<div class="vazio">Mande uma mensagem ou toque num atalho abaixo.</div>';
   const chat = $("chat"), noFim = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
@@ -263,7 +266,7 @@ function escolher(id) {
 async function enviar(texto) {
   texto = texto.trim();
   if (!texto || !simulador(atual) || pendente) return;
-  pendente = { id: atual, texto, em: Date.now() / 1000 };
+  pendente = { id: atual, texto, em: Date.now() / 1000, hora_sim: horaSimulada(atual) };
   $("msg").value = ""; $("lugares").classList.remove("aberto"); desenharChat();
   try {
     const r = await fetch("/v1/agente/conversa", { method: "POST", headers: { "Content-Type": "application/json" },
