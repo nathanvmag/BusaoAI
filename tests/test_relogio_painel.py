@@ -74,6 +74,12 @@ def test_sem_sabado_nao_ha_horario_simulado(mundo):
     assert agente._conversa("wa:5521").transcricao[0]["hora_sim"] is None
 
 
+def test_chat_cai_na_hora_real_sem_horario_simulado(mundo):
+    """horaMsg chamando a si mesma travava a página ao desenhar a mensagem que está sendo enviada."""
+    pagina = TestClient(app).get("/chat").text
+    assert "function horaMsg(m) { return m.hora_sim || hora(m.em); }" in pagina
+
+
 def test_painel_tem_a_caixa_de_seguir(mundo):
     pagina = TestClient(app).get("/operador").text
     assert 'id="seguir"' in pagina and "/v1/relogio/conversa" in pagina

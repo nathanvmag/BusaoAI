@@ -187,7 +187,7 @@ function whatsapp(t) {
 }
 function hora(s) { return new Date(s * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
 // Horário de uma mensagem: o simulado da conversa quando há um sábado escolhido; senão, o real.
-function horaMsg(m) { return m.hora_sim || horaMsg(m); }
+function horaMsg(m) { return m.hora_sim || hora(m.em); }
 function simulador(id) { return id && id.startsWith("web:"); }
 
 async function carregar() {
@@ -232,7 +232,7 @@ function desenharChat() {
   $("subtitulo").textContent = (c ? `${c.mensagens.length} mensagens` : "conversa nova") + quando;
   if (falta) { desenharEscolhaDia(); return; }
   const msgs = c ? [...c.mensagens] : [];
-  if (pendente && pendente.id === atual) msgs.push({ de: "pessoa", texto: pendente.texto, em: pendente.em }, { de: "digitando" });
+  if (pendente && pendente.id === atual) msgs.push({ de: "pessoa", texto: pendente.texto, em: pendente.em, hora_sim: pendente.hora_sim }, { de: "digitando" });
   const ultimaBusao = msgs.map((m) => m.de).lastIndexOf("busao");
   const html = msgs.map((m, i) => {
     if (m.de === "digitando") return '<div class="linha"><div class="bolha digitando">digitando…</div></div>';
@@ -266,7 +266,7 @@ function escolher(id) {
 async function enviar(texto) {
   texto = texto.trim();
   if (!texto || !simulador(atual) || pendente) return;
-  pendente = { id: atual, texto, em: Date.now() / 1000 };
+  pendente = { id: atual, texto, em: Date.now() / 1000, hora_sim: horaSimulada(atual) };
   $("msg").value = ""; $("lugares").classList.remove("aberto"); desenharChat();
   try {
     const r = await fetch("/v1/agente/conversa", { method: "POST", headers: { "Content-Type": "application/json" },
