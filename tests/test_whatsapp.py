@@ -205,3 +205,9 @@ def test_conversa_pela_web_tem_teto_por_hora(cliente, monkeypatch):
     pedido = {"sessao": "abcd1234", "mensagem": "oi"}
     assert [cliente.post("/v1/agente/conversa", json=pedido).status_code for _ in range(3)] == [200, 200, 429]
     whatsapp._respostas_web.clear()
+
+
+def test_tela_de_conversa_mostra_o_horario_simulado_do_replay(cliente):
+    pagina = cliente.get("/chat", headers=DE_FORA).text
+    assert 'id="replay"' in pagina and "/v1/saude" in pagina and "horário simulado" in pagina
+    assert "Só nesta máquina" not in pagina
