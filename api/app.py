@@ -14,7 +14,7 @@ import hmac
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from nucleo.pedidos import COLUNAS_ENTREGA
@@ -348,30 +348,17 @@ def painel_do_operador():
     return HTMLResponse(PAINEL_DO_OPERADOR.read_text(encoding="utf-8"))
 
 
+PAGINA_INICIAL = Path(__file__).resolve().parent / "painel" / "inicio.html"
+LOGO = Path(__file__).resolve().parent / "painel" / "logo.png"
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def inicio():
-    relogio = _iso(config.RELOGIO_INICIAL) or "não configurado"
-    return f"""<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Busão AÍ · Monitor da Mobilidade</title>
-<link rel="icon" type="image/png" href="/icone.png">
-<style>
-  body {{ font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }}
-  code {{ background: #f1f1f1; padding: .1rem .3rem; border-radius: .25rem; }}
-</style>
-</head>
-<body>
-<h1>Busão AÍ</h1>
-<p>Monitor Inteligente da Mobilidade, trilha Prefeitura do Rio do Builders Day.</p>
-<p>Relógio simulado do replay: <code>{relogio}</code></p>
-<ul>
-  <li><a href="/chat">Conversar com o Busão AÍ</a>: pergunte quando passa o ônibus ou qual pegar</li>
-  <li><a href="/operador">Painel do operador</a>: métricas, eventos e fila de triagem</li>
-  <li><a href="/v1/saude">Estado do serviço e janelas de dados</a> (<code>/v1/saude</code>)</li>
-  <li><a href="/docs">Documentação e teste das rotas</a> (<code>/docs</code>)</li>
-</ul>
-</body>
-</html>"""
+    """Landing page: o que é o Busão AÍ, os números e a entrada para cada parte do serviço."""
+    return HTMLResponse(PAGINA_INICIAL.read_text(encoding="utf-8"))
+
+
+@app.get("/logo.png", include_in_schema=False)
+def logo():
+    """A marca Busão AÍ em branco, para usar sobre o azul da Prefeitura."""
+    return FileResponse(LOGO, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
