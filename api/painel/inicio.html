@@ -38,8 +38,9 @@
   .botao.claro:hover { background: #6bc9f0; }
   .botao.contorno { border-color: rgba(255,255,255,.45); color: #fff; }
   .botao.contorno:hover { border-color: #fff; }
-  .botao.whatsapp { background: #25d366; color: #0b2e1a; }
-  .botao.whatsapp:hover { background: #3be07a; }
+  .botao.branco { background: #fff; color: var(--azul); }
+  .botao.branco:hover { background: var(--marca-fundo); }
+  .botao.whatsapp svg { color: #25d366; }
   .botao.azul { background: var(--azul); color: #fff; }
   .botao.azul:hover { background: var(--azul-medio); }
 
@@ -200,7 +201,7 @@
       <a href="#como-funciona">Como funciona</a>
       <a href="#numeros">Números</a>
       <a href="#onde-usar">Onde usar</a>
-      <a class="botao claro" href="/chat">Perguntar agora</a>
+      <a class="botao claro" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">Chamar no WhatsApp</a>
     </nav>
   </div>
 </header>
@@ -211,15 +212,11 @@
       <div>
         <span class="sobretitulo">Monitor Inteligente da Mobilidade · Rio de Janeiro</span>
         <h1>Quanto falta pro seu ônibus? <em>Pergunta pro Busão AÍ.</em></h1>
-        <p class="chamada">Previsão de chegada feita com o GPS de cada ônibus da cidade. Você pergunta do seu jeito, no WhatsApp ou no navegador, e acompanha suas linhas no mapa.</p>
+        <p class="chamada">Previsão de chegada feita com o GPS de cada ônibus da cidade. Você pergunta do seu jeito no WhatsApp, por texto ou áudio, e acompanha suas linhas no mapa.</p>
         <div class="acoes">
-          <a class="botao whatsapp" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">
+          <a class="botao branco whatsapp" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z"/><path fill="currentColor" d="M8.6 7.6c.3-.3.8-.3 1 .1l.9 1.7c.2.4.1.8-.2 1.1l-.5.5a5.6 5.6 0 0 0 3.2 3.2l.5-.5c.3-.3.7-.4 1.1-.2l1.7.9c.4.2.4.7.1 1l-.8.8c-.6.6-1.5.8-2.3.5a9.2 9.2 0 0 1-5-5c-.3-.8-.1-1.7.5-2.3z"/></svg>
             Chamar no WhatsApp
-          </a>
-          <a class="botao claro" href="/chat">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
-            Perguntar no navegador
           </a>
           <a class="botao contorno" href="/minhas-linhas/demo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
@@ -318,9 +315,8 @@
         <div class="canal">
           <span class="icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
           <h3>Conversa</h3>
-          <p>No WhatsApp ou no navegador. Pergunte quando passa, qual linha pegar ou mande uma nota de voz.</p>
+          <p>No WhatsApp, do seu jeito: pergunte quando passa, qual linha pegar ou mande uma nota de voz.</p>
           <a class="ir" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">WhatsApp +1 555 171-4414 →</a>
-          <a class="ir" href="/chat" style="margin-top:.35rem">Abrir no navegador →</a>
         </div>
         <a class="canal" href="/minhas-linhas/demo">
           <span class="icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg></span>
@@ -352,13 +348,9 @@
         <p>Cerca de 3 milhões de pessoas andam de ônibus no Rio todo dia.</p>
       </div>
       <div class="acoes">
-        <a class="botao whatsapp" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">
+        <a class="botao branco whatsapp" href="https://wa.me/15551714414?text=Oi%2C%20Bus%C3%A3o%20A%C3%8D!" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z"/><path fill="currentColor" d="M8.6 7.6c.3-.3.8-.3 1 .1l.9 1.7c.2.4.1.8-.2 1.1l-.5.5a5.6 5.6 0 0 0 3.2 3.2l.5-.5c.3-.3.7-.4 1.1-.2l1.7.9c.4.2.4.7.1 1l-.8.8c-.6.6-1.5.8-2.3.5a9.2 9.2 0 0 1-5-5c-.3-.8-.1-1.7.5-2.3z"/></svg>
           Chamar no WhatsApp
-        </a>
-        <a class="botao claro" href="/chat">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
-          Perguntar no navegador
         </a>
       </div>
     </div>
