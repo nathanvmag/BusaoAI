@@ -141,7 +141,7 @@ Todo o código deste repositório foi escrito no dia 28/11/2026, depois das 10h.
 
 **<https://31-97-86-43.sslip.io>**
 
-O endereço definitivo será <https://busaoai.nathanvmag.com>, assim que o DNS do domínio apontar para o servidor.
+O endereço definitivo será <https://busaoai.digitalnvm.com>, assim que o DNS do domínio apontar para o servidor.
 
 O serviço roda em replay: reproduz o GPS da SMTR dos sábados dos casos, e o horário simulado aparece em toda tela e em toda resposta.
 
