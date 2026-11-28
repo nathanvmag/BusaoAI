@@ -1,0 +1,158 @@
+"""Servidor MCP do Busão AÍ: as ferramentas do WhatsApp para qualquer IA usar.
+
+As mesmas seis consultas do agente do passageiro (api/ferramentas.py), sem o
+nosso modelo no meio: quem conecta usa a própria IA (Claude, ChatGPT, Cursor...)
+e ela decide o que perguntar. Nada aqui grava ou muda dado; toda ferramenta é
+só leitura.
+
+Duas formas de conectar:
+
+- Remota, pela URL https://busaoai.digitalnvm.com/mcp (Streamable HTTP), montada no app.
+- Local, pelo terminal: `python -m api.servidor_mcp` fala MCP por stdio.
+"""
+import json
+import logging
+from contextlib import asynccontextmanager
+
+import anyio
+import mcp_types as tipos
+from mcp.server import Server
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Route
+
+from . import config, ferramentas
+from .servico import NaoEncontrado, SemDados
+
+log = logging.getLogger("uvicorn.error")
+
+CAMINHO = "/mcp"
+
+INSTRUCOES = """Ônibus municipais do Rio de Janeiro: pontos, linhas, ônibus em circulação e previsão de chegada, \
+a partir do GPS da SMTR (Prefeitura do Rio) e do GTFS planejado.
+
+Como usar:
+- Quando passa o ônibus num ponto: buscar_pontos (por nome ou lat/lon) para achar o stop_id, depois proximos_onibus.
+- Como ir de A para B: buscar_pontos na origem e no destino, depois linhas_entre com 3 a 5 stop_ids de cada lado. \
+Combine com proximos_onibus no ponto de embarque da melhor opção.
+- Onde estão os ônibus de uma linha: onibus_da_linha.
+- Quem já está no ônibus: previsao_do_onibus com o id_veiculo de proximos_onibus ou onibus_da_linha.
+- Linhas de um bairro ou pelo número: buscar_linhas.
+
+Todo horário, minuto e número de paradas vem das ferramentas; não estime de cabeça. Os horários são do fuso do Rio. \
+Na demonstração, o GPS é um dia real reproduzido como se fosse agora: o campo "agora" de cada resposta diz o instante \
+usado. Ainda não há rotas com baldeação."""
+
+TITULOS = {
+    "buscar_pontos": "Buscar pontos de ônibus",
+    "proximos_onibus": "Próximos ônibus num ponto",
+    "onibus_da_linha": "Ônibus de uma linha agora",
+    "linhas_entre": "Linhas diretas entre dois lugares",
+    "previsao_do_onibus": "Previsão de quem já está no ônibus",
+    "buscar_linhas": "Buscar linhas",
+}
+
+
+def _ferramenta(definicao: dict) -> tipos.Tool:
+    return tipos.Tool(
+        name=definicao["name"],
+        title=TITULOS.get(definicao["name"]),
+        description=definicao["description"],
+        input_schema=definicao["input_schema"],
+        annotations=tipos.ToolAnnotations(
+            title=TITULOS.get(definicao["name"]), read_only_hint=True, open_world_hint=False,
+        ),
+    )
+
+
+FERRAMENTAS = [_ferramenta(d) for d in ferramentas.DEFINICOES]
+
+
+def executar(nome: str, argumentos: dict | None) -> tipos.CallToolResult:
+    """Roda uma ferramenta. Erro de uso volta como resultado com is_error, para a IA corrigir sozinha."""
+    funcao = ferramentas.FUNCOES.get(nome)
+    if funcao is None:
+        return _erro(f"Ferramenta {nome!r} não existe. Use uma de: {', '.join(ferramentas.FUNCOES)}.")
+    try:
+        saida = funcao(**(argumentos or {}))
+    except (NaoEncontrado, TypeError, ValueError) as erro:
+        return _erro(f"Erro: {erro}")
+    except SemDados as erro:
+        return _erro(f"Serviço sem dados agora: {erro}")
+    return tipos.CallToolResult(
+        content=[tipos.TextContent(text=json.dumps(saida, ensure_ascii=False))],
+        structured_content=saida,
+    )
+
+
+def _erro(texto: str) -> tipos.CallToolResult:
+    return tipos.CallToolResult(content=[tipos.TextContent(text=texto)], is_error=True)
+
+
+async def _listar(_ctx, _params) -> tipos.ListToolsResult:
+    return tipos.ListToolsResult(tools=FERRAMENTAS)
+
+
+async def _chamar(_ctx, params: tipos.CallToolRequestParams) -> tipos.CallToolResult:
+    # As consultas são síncronas (DuckDB, numpy): rodam numa thread para não travar o servidor.
+    resultado = await anyio.to_thread.run_sync(executar, params.name, params.arguments)
+    log.info("mcp: %s %s%s", params.name, json.dumps(params.arguments or {}, ensure_ascii=False)[:200],
+             " (erro)" if resultado.is_error else "")
+    return resultado
+
+
+servidor = Server(
+    "busao-ai",
+    version=config.VERSAO,
+    title="Busão AÍ · ônibus do Rio",
+    description="Pontos, linhas e previsão de chegada dos ônibus do Rio de Janeiro.",
+    instructions=INSTRUCOES,
+    website_url="https://busaoai.digitalnvm.com",
+    on_list_tools=_listar,
+    on_call_tool=_chamar,
+)
+
+class _Http:
+    """A rota /mcp do app. Sem sessão (cada pedido é independente) e com resposta JSON: funciona
+    atrás do nginx e com mais de um processo.
+
+    A biblioteca só deixa um gerente rodar uma vez, então cada subida do app cria o seu.
+    A proteção contra DNS rebinding é para servidores locais; este é público e só de leitura,
+    então aceita qualquer Host.
+    """
+
+    def __init__(self):
+        self._asgi = None
+
+    @asynccontextmanager
+    async def rodando(self):
+        gerente = StreamableHTTPSessionManager(
+            app=servidor, json_response=True, stateless=True,
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
+        async with gerente.run():
+            self._asgi = StreamableHTTPASGIApp(gerente)
+            try:
+                yield
+            finally:
+                self._asgi = None
+
+    async def __call__(self, scope, receive, send):
+        if self._asgi is None:
+            raise RuntimeError("servidor MCP fora do ar: o app subiu sem o ciclo de vida")
+        await self._asgi(scope, receive, send)
+
+
+http = _Http()
+rota = Route(CAMINHO, endpoint=http)
+
+
+async def _stdio():
+    from mcp.server.stdio import stdio_server
+
+    async with stdio_server() as (leitura, escrita):
+        await servidor.run(leitura, escrita, servidor.create_initialization_options())
+
+
+if __name__ == "__main__":
+    anyio.run(_stdio)

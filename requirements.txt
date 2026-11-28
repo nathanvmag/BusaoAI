@@ -3,3 +3,4 @@ uvicorn[standard]==0.55.0
 duckdb==2.0.1
 numpy==2.4.6
 anthropic==1.17.0
+mcp==2.3.0
