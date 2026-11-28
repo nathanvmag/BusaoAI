@@ -1,6 +1,6 @@
 # Estado atual
 
-Onde o código está em relação ao [plano por fases](plano-fases.md), às 13h35 de 28/11. O plano foi escrito antes de boa parte disto existir, então vários itens das fases 0 a 2 já estão prontos.
+Onde o código está em relação ao [plano por fases](plano-fases.md), às 13h40 de 28/11. O plano foi escrito antes de boa parte disto existir, então vários itens das fases 0 a 2 já estão prontos.
 
 Tudo abaixo está no `main`. São 295 testes passando.
 
@@ -59,7 +59,7 @@ Tudo abaixo está no `main`. São 295 testes passando.
 
 | Branch | O que tem |
 | --- | --- |
-| `main` | Documentação e o plano por fases |
-| `feat/previsao-api` | Tudo: previsão, detector, agente de triagem, painel do operador e webhook do WhatsApp |
-| `feat/whatsapp-webhook` | Já incorporado ao branch acima |
+| `main` | Tudo: previsão, detector, agente de triagem, painel do operador e agente do passageiro no WhatsApp |
+| `feat/previsao-api` | Igual ao `main` |
+| `feat/whatsapp-webhook` | Já incorporado |
 | `feat/whatsapp-agente` | Incorporado ao `main` às 13h40. A pasta daquela sessão ainda tem as mesmas mudanças sem commit |
