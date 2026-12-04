@@ -15,7 +15,7 @@ import time
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from nucleo.pedidos import COLUNAS_ENTREGA
@@ -26,7 +26,7 @@ from agente.registro import COLUNAS_CSV as COLUNAS_DECISOES
 from agente.registro import DECISOES, JaDecidido
 from agente.triagem import TriagemFalhou, triar
 
-from . import aovivo, config, fonte, minhas_linhas, servidor_mcp, whatsapp
+from . import aovivo, config, feed_gtfs_rt, fonte, minhas_linhas, servidor_mcp, whatsapp
 from .avisos import obter_avisos
 from .servico import (NaoEncontrado, SemDados, Servico, evento_como_dicionario, obter_cliente_do_modelo,
                       obter_registro, obter_servico)
@@ -389,6 +389,49 @@ def decisoes_csv(registro=Depends(obter_registro)):
     escritor.writerow(COLUNAS_DECISOES)
     escritor.writerows(registro.linhas_csv())
     return PlainTextResponse(saida.getvalue(), media_type="text/csv; charset=utf-8")
+
+
+FORMATO_DO_FEED = Query("pb", pattern="^(pb|json)$",
+                        description="pb: Protocol Buffers, o formato do GTFS-realtime. json: o mesmo conteúdo, para ler")
+
+
+def _resposta_do_feed(feed, formato: str):
+    if formato == "json":
+        from google.protobuf.json_format import MessageToDict
+        return JSONResponse(MessageToDict(feed, preserving_proto_field_name=True))
+    return Response(feed.SerializeToString(), media_type="application/x-protobuf")
+
+
+@app.get("/gtfs-rt/vehicle-positions", summary="Feed GTFS-realtime: posição de cada ônibus", tags=["gtfs-realtime"],
+         response_class=Response)
+def feed_posicoes(formato: str = FORMATO_DO_FEED, em: float = Depends(instante),
+                  servico: Servico = Depends(obter_servico)):
+    """Último GPS de cada ônibus ativo, com linha (route_id), sentido (direction_id) e próximo ponto."""
+    return _resposta_do_feed(feed_gtfs_rt.em_cache("posicoes", servico, feed_gtfs_rt.no_passo(em)), formato)
+
+
+@app.get("/gtfs-rt/trip-updates", summary="Feed GTFS-realtime: chegada prevista nos próximos pontos",
+         tags=["gtfs-realtime"], response_class=Response)
+def feed_chegadas(formato: str = FORMATO_DO_FEED, em: float = Depends(instante),
+                  servico: Servico = Depends(obter_servico)):
+    """A previsão de chegada de cada ônibus localizado num traçado, nos próximos 15 pontos.
+
+    É a mesma previsão da rota `/v1/previsoes` e dos CSVs de entrega.
+    """
+    return _resposta_do_feed(feed_gtfs_rt.em_cache("chegadas", servico, feed_gtfs_rt.no_passo(em)), formato)
+
+
+@app.get("/gtfs-rt/alerts", summary="Feed GTFS-realtime: avisos aprovados pelo operador", tags=["gtfs-realtime"],
+         response_class=Response)
+def feed_alertas(formato: str = FORMATO_DO_FEED, em: float = Depends(instante),
+                 servico: Servico = Depends(obter_servico), registro=Depends(obter_registro),
+                 avisos=Depends(obter_avisos)):
+    """Só entra o que uma pessoa aprovou. O aviso vale por uma hora a partir da decisão do operador.
+
+    Sem cache e sem passo de 30 s: o aviso aparece assim que o operador decide.
+    """
+    feed = feed_gtfs_rt.alertas(avisos, registro, servico.roteiro, em)
+    return _resposta_do_feed(feed, formato)
 
 
 PAINEL_DO_OPERADOR = Path(__file__).resolve().parent / "painel" / "operador.html"
