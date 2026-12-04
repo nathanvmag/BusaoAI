@@ -24,10 +24,12 @@ def em_metros(lat, lon):
 class Tracado:
     """Um sentido de uma linha: pontos em ordem e o desenho na rua."""
 
-    def __init__(self, shape_id, servico, destino, seqs, stop_ids, nomes, dist):
+    def __init__(self, shape_id, servico, destino, seqs, stop_ids, nomes, dist, route_id="", direction_id=None):
         self.shape_id = shape_id
         self.servico = servico
         self.destino = destino
+        self.route_id = route_id            # route_id e direction_id do GTFS: é como o feed GTFS-realtime identifica a linha
+        self.direction_id = direction_id
         self.seqs = seqs                    # stop_sequence de cada ponto
         self.stop_ids = stop_ids
         self.nomes = nomes
@@ -102,7 +104,7 @@ class Roteiro:
 
     def _carregar_pontos(self, con, caminho):
         linhas = con.execute(
-            "select shape_id, servico, destino, stop_sequence, stop_id, stop_name, dist_m "
+            "select shape_id, servico, destino, stop_sequence, stop_id, stop_name, dist_m, route_id, direction_id "
             "from read_parquet(?) order by shape_id, stop_sequence", [str(caminho)]
         ).fetchall()
         grupos = defaultdict(list)
@@ -112,6 +114,7 @@ class Roteiro:
             tracado = Tracado(
                 shape_id, g[0][1] or "", g[0][2] or "",
                 [x[3] for x in g], [x[4] for x in g], [x[5] or "" for x in g], [x[6] for x in g],
+                route_id=g[0][7] or "", direction_id=g[0][8],
             )
             self.tracados[shape_id] = tracado
             self.por_servico[tracado.servico].append(shape_id)

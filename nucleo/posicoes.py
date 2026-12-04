@@ -146,6 +146,10 @@ class Posicoes:
         """Último registro de cada veículo com GPS nos últimos minutos antes de `em`."""
         return self.ultimos(em, recente_s=recente_s)
 
+    def viagem(self, veiculo: str, em: float):
+        """Os arquivos do replay não trazem trip_id."""
+        return None
+
     def janelas(self):
         """Dias cobertos pela tabela, com o primeiro e o último registro de cada um."""
         return self._cursor().execute(
@@ -164,6 +168,9 @@ class PosicoesAoVivo:
     def __init__(self, guardar_s: float = 7200.0):
         self.guardar_s = guardar_s
         self.por_veiculo = {}
+        # A viagem (trip_id) que o feed da Prefeitura informou por último para cada veículo: (instante, trip_id).
+        # Fica fora do Registro porque só o feed GTFS-realtime que o Busão AÍ publica usa.
+        self.viagens = {}
         self._trava = threading.Lock()
 
     def acrescentar(self, brutos, recebido: float) -> int:
@@ -174,6 +181,9 @@ class PosicoesAoVivo:
                 r = _gps.registro_valido(bruto, recebido)
                 if r is None:
                     continue
+                viagem = bruto.get("trip_id")
+                if viagem and r.t >= self.viagens.get(str(bruto["id_veiculo"]), (-1.0, ""))[0]:
+                    self.viagens[str(bruto["id_veiculo"])] = (r.t, str(viagem))
                 lista = self.por_veiculo.setdefault(str(bruto["id_veiculo"]), [])
                 if lista and r.t <= lista[-1].t:
                     # Mesma medida vista em outra consulta: fica a primeira, como na leitura dos arquivos.
@@ -194,6 +204,7 @@ class PosicoesAoVivo:
                 i = bisect_left(lista, limite, key=lambda x: x.t)
                 if i >= len(lista):
                     del self.por_veiculo[veiculo]
+                    self.viagens.pop(veiculo, None)
                 elif i:
                     self.por_veiculo[veiculo] = lista[i:]
 
@@ -259,6 +270,12 @@ class PosicoesAoVivo:
 
     def frota_ativa(self, em: float, recente_s: float = 300.0):
         return self.ultimos(em, recente_s=recente_s)
+
+    def viagem(self, veiculo: str, em: float):
+        """O trip_id do feed da Prefeitura para o veículo, se foi informado antes de `em`."""
+        with self._trava:
+            t, trip_id = self.viagens.get(veiculo, (None, None))
+        return trip_id if t is not None and t < em else None
 
     def janelas(self):
         """O que há na memória, no mesmo formato de Posicoes.janelas."""

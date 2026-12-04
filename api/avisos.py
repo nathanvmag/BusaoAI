@@ -143,6 +143,13 @@ class Avisos:
                 f"order by publicado_real desc limit ?", [*servicos, limite]).fetchall()
         return [dict(l) for l in linhas]
 
+    def publicados(self, limite: int = 200) -> list:
+        """Todos os avisos aprovados, o mais recente primeiro. É de onde saem os Service Alerts do feed."""
+        with self._con() as con:
+            linhas = con.execute("select id_evento, servico, texto, publicado_real from avisos "
+                                 "order by publicado_real desc limit ?", [limite]).fetchall()
+        return [dict(l) for l in linhas]
+
     def entregas(self, id_evento: str) -> list:
         """Para quem um aviso foi, por qual canal e como terminou."""
         with self._con() as con:
