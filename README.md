@@ -12,6 +12,9 @@ Builders Day Rio, 28/11/2026 · Trilha Prefeitura do Rio
 | O mapa ao vivo das linhas acompanhadas | [/minhas-linhas/demo](https://busaoai.digitalnvm.com/minhas-linhas/demo) | 30 s |
 | O operador decidindo os alertas do agente | [/operador](https://busaoai.digitalnvm.com/operador) | 2 min |
 | A previsão de chegada, direto na API | [/docs](https://busaoai.digitalnvm.com/docs) | 1 min |
+| O feed GTFS-realtime: chegadas previstas, posições e avisos | [/gtfs-rt/trip-updates?formato=json](https://busaoai.digitalnvm.com/gtfs-rt/trip-updates?formato=json) | 30 s |
+
+Código aberto, sob a [licença MIT](LICENSE). Quer ajudar? Veja o [guia de contribuição](CONTRIBUTING.md). *In English: [README.en.md](README.en.md).*
 
 ## Time
 
@@ -343,6 +346,22 @@ claude mcp add --transport http busao-ai https://busaoai.digitalnvm.com/mcp
 
 Depois pergunte à sua IA: "quando passa o 371 no Maracanã?". Funciona em qualquer cliente MCP.
 
+### 5. No padrão dos aplicativos de mobilidade (GTFS-realtime)
+
+A Prefeitura já publica a posição dos ônibus em GTFS-realtime, mas não publica a chegada prevista nem os avisos da operação. O Busão AÍ publica os três componentes que o Desafio Rio pede, no formato que Google Maps, Moovit e outros aplicativos já sabem ler:
+
+| Feed | Rota | O que traz |
+| --- | --- | --- |
+| Trip Updates | [/gtfs-rt/trip-updates](https://busaoai.digitalnvm.com/gtfs-rt/trip-updates?formato=json) | A chegada prevista nos próximos 15 pontos de cada ônibus localizado num traçado. É a mesma previsão da API e dos CSVs |
+| Vehicle Positions | [/gtfs-rt/vehicle-positions](https://busaoai.digitalnvm.com/gtfs-rt/vehicle-positions?formato=json) | O último GPS de cada ônibus, com linha, sentido e próximo ponto |
+| Service Alerts | [/gtfs-rt/alerts](https://busaoai.digitalnvm.com/gtfs-rt/alerts?formato=json) | Só os avisos que um operador aprovou, por uma hora a partir da decisão |
+
+Sem parâmetros, o feed sai em Protocol Buffers, como manda a especificação. Com `?formato=json`, sai o mesmo conteúdo para ler no navegador. Como nas outras rotas, `em` escolhe o instante; sem ele, vale o relógio do serviço. Posições e chegadas andam em passos de 30 s e são montadas uma vez por passo (cerca de 1,3 s para a frota inteira de um sábado, 1.700 ônibus com previsão).
+
+```bash
+curl -s https://busaoai.digitalnvm.com/gtfs-rt/trip-updates -o trip-updates.pb
+```
+
 ## O desafio, nível por nível
 
 | Nível | Meta da Prefeitura | O que entregamos | Resultado |
@@ -350,6 +369,7 @@ Depois pergunte à sua IA: "quando passa o 371 no Maracanã?". Funciona em qualq
 | **1. Previsão de chegada** | Erro de até 2 min em 90% dos casos | Previsão por trecho, no deploy e em CSV | **77,4%** dentro de 2 min, num dia que o modelo nunca viu. A linha de base da organização faz 41,4% |
 | **2. Detector de eventos** | Alerta em até 2 min, com evidência | Regras para comboio, buraco, desvio e atraso | 861 eventos nos dois sábados, cada um com evidência e confiança |
 | **3. Agente de triagem** | Outro modelo avalia, um operador decide | Agente investigador, fila do operador e registro das decisões | 10 eventos reais triados: 7 "avisar" e 3 "não avisar", com 4 ou 5 consultas cada |
+| **Bônus. Feed GTFS-realtime** | Trip Updates, Vehicle Positions e Service Alerts | Os três componentes em `/gtfs-rt/`, a cada 30 s | Chegada prevista em 12,9 pontos à frente, em média, para cada ônibus localizado; só avisos aprovados viram alerta |
 
 Método, números e limites da previsão em [second-brain/validacao.md](second-brain/validacao.md).
 
@@ -416,6 +436,9 @@ Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o
 | `GET /v1/eventos?servico=371&em=` | Eventos candidatos de uma linha |
 | `GET /v1/saude` | Estado do serviço e janelas de dados |
 | `GET /v1/fonte`, `POST /v1/fonte` | A chave replay ou ao vivo (beta) e a saúde do feed; trocar exige o token do operador |
+| `GET /gtfs-rt/trip-updates` | Feed GTFS-realtime com a chegada prevista nos próximos pontos |
+| `GET /gtfs-rt/vehicle-positions` | Feed GTFS-realtime com a posição de cada ônibus |
+| `GET /gtfs-rt/alerts` | Feed GTFS-realtime com os avisos aprovados pelo operador |
 
 ## Limites que conhecemos
 
@@ -427,6 +450,7 @@ Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o
 - **A transcrição pode errar.** Números e nomes de ponto ditos em voz são os mais difíceis; o agente confirma quando fica ambíguo.
 - **Tarifa de referência.** O total da viagem no mapa usa um valor configurável, que não vem dos dados da SMTR.
 - **WhatsApp com número de teste.** Só entrega para telefones cadastrados no painel da Meta.
+- **Feed GTFS-realtime sem trip_id no replay.** Os arquivos do replay não trazem a viagem; ao vivo, o `trip_id` é o que o feed da Prefeitura informou, repassado como veio. Sem ele, a viagem é identificada por linha, sentido e veículo, e um aplicativo que exige o `trip_id` do GTFS estático pode ignorar a entrada.
 
 ## O que veio pronto
 
@@ -435,7 +459,7 @@ Um serviço Python só, em Docker, com os dados em Parquet lidos pelo DuckDB e o
 - **Bibliotecas:** FastAPI, Uvicorn, DuckDB, NumPy, o SDK da Anthropic e o SDK de MCP. Na voz, faster-whisper (com o modelo Whisper), PyAV e edge-tts. No mapa, Leaflet e OpenStreetMap. Para testes, pytest e httpx.
 - **Identidade visual:** paleta do manual de marca da Prefeitura do Rio.
 
-Todo o código deste repositório foi escrito no dia 28/11/2026, depois das 10h.
+A versão entregue no hackathon foi escrita no dia 28/11/2026, depois das 10h. O que veio depois, como a licença, o feed GTFS-realtime e o guia de contribuição, está no histórico de commits.
 
 ## Como a IA foi usada para construir
 
@@ -464,6 +488,11 @@ Os agentes precisam de `ANTHROPIC_API_KEY`. Na primeira nota de voz, o modelo Wh
 
 - [Demo de 60 segundos](https://drive.google.com/file/d/1Y0SYVJATIEdwwKfatntSaqFQpI2wt0_d/view?usp=sharing)
 - Vídeo completo 6 minutos https://drive.google.com/file/d/1gZv6-5PyOUc_KeMsiIwLu2GnLGVbZJ6x/view?usp=sharing
+
+## Contribuir e licença
+
+O Busão AÍ é código aberto, sob a [licença MIT](LICENSE): qualquer prefeitura, empresa ou pessoa pode usar, adaptar e publicar. Para rodar, testar e mandar uma mudança, veja o [guia de contribuição](CONTRIBUTING.md). Os testes rodam sozinhos em todo pull request.
+
 ---
 
 Fonte dos dados: SMTR, Prefeitura do Rio de Janeiro.
